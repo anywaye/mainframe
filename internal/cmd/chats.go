@@ -244,7 +244,7 @@ func chatsPullCmd() *cobra.Command {
 					if c.isDir {
 						localPath := expandHome(c.local)
 						os.MkdirAll(localPath, 0o755)
-						rsyncCmd := exec.Command("rsync", "-az", "--ignore-existing",
+						rsyncCmd := exec.Command("rsync", "-az", "--ignore-existing", "--max-size=64m",
 							fmt.Sprintf("%s:%s", m.Host, c.remote[0]), localPath)
 						if out, err := rsyncCmd.CombinedOutput(); err != nil {
 							if !strings.Contains(string(out), "No such file") {
@@ -371,7 +371,7 @@ func chatsPushCmd() *cobra.Command {
 				for _, c := range agentChatDBs(configDir) {
 					localPath := expandHome(c.local)
 					if c.isDir {
-						rsyncCmd := exec.Command("rsync", "-az", "--ignore-existing", localPath,
+						rsyncCmd := exec.Command("rsync", "-az", "--ignore-existing", "--max-size=64m", localPath,
 							fmt.Sprintf("%s:%s", m.Host, c.remote[0]))
 						if out, err := rsyncCmd.CombinedOutput(); err != nil {
 							if !strings.Contains(string(out), "No such file") {
@@ -396,7 +396,7 @@ func chatsPushCmd() *cobra.Command {
 					// Otherwise: send to a temp path and MERGE on the peer.
 					peerTarget := ""
 					for _, cand := range c.remote {
-						if _, err := exec.Command("ssh", m.Host, "test", "-e", cand).CombinedOutput(); err == nil {
+						if _, err := exec.Command("ssh", "-o", "ConnectTimeout=10", m.Host, "test", "-e", cand).CombinedOutput(); err == nil {
 							peerTarget = cand
 							break
 						}
@@ -420,7 +420,7 @@ func chatsPushCmd() *cobra.Command {
 					// sqlite's ATTACH cannot expand "~" — resolve the peer's real
 					// home for paths embedded in the SQL below.
 					peerHome := strings.TrimSpace(string(func() []byte {
-						out, _ := exec.Command("ssh", m.Host, "echo $HOME").Output()
+						out, _ := exec.Command("ssh", "-o", "ConnectTimeout=10", m.Host, "echo $HOME").Output()
 						return out
 					}()))
 					peerTmpAbs := peerHome + strings.TrimPrefix(peerTmp, "~")
@@ -437,12 +437,12 @@ func chatsPushCmd() *cobra.Command {
 					if c.label == "zcode/tasks-index" {
 						sql.WriteString(repairTaskMetaSQL())
 					}
-					mergeCmd := exec.Command("ssh", m.Host, "sqlite3", peerTarget)
+					mergeCmd := exec.Command("ssh", "-o", "ConnectTimeout=10", m.Host, "sqlite3", peerTarget)
 					mergeCmd.Stdin = strings.NewReader(sql.String())
 					if out, err := mergeCmd.CombinedOutput(); err != nil {
 						fmt.Printf("    Warning: peer merge %s: %v: %s\n", c.label, err, strings.TrimSpace(string(out)))
 					}
-					exec.Command("ssh", m.Host, "rm", "-f", peerTmp, peerTmp+"-wal", peerTmp+"-shm").Run()
+					exec.Command("ssh", "-o", "ConnectTimeout=10", m.Host, "rm", "-f", peerTmp, peerTmp+"-wal", peerTmp+"-shm").Run()
 				}
 				fmt.Printf("  %s: done\n", m.Name)
 				pushed++

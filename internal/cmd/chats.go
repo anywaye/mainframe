@@ -146,6 +146,23 @@ func sqliteTables(path string) (map[string]bool, error) {
 	return tables, nil
 }
 
+// repairTaskMetaSQL backfills schema-v2 meta_json for task rows merged from
+// older databases (which stored the fields in columns and meta_json as '{}').
+// Verified against sqlite 3.45 (dev-mf) and 3.54 (macOS).
+func repairTaskMetaSQL() string {
+	return `UPDATE tasks SET meta_json = json_object(` +
+		`'taskId', task_id, ` +
+		`'traceId', lower(substr(hex(randomblob(4)),1,8) || '-' || substr(hex(randomblob(2)),1,4) || '-4' || substr(hex(randomblob(2)),1,3) || '-a' || substr(hex(randomblob(2)),1,3) || '-' || substr(hex(randomblob(6)),1,12)), ` +
+		`'title', COALESCE(NULLIF(title,''),'(untitled)'), ` +
+		`'titleOverridden', json('false'), ` +
+		`'workspacePath', COALESCE(NULLIF(workspace_path,''),'/'), ` +
+		`'createdAt', CASE WHEN created_at > 0 THEN created_at ELSE updated_at END, ` +
+		`'updatedAt', CASE WHEN updated_at > 0 THEN updated_at ELSE created_at END, ` +
+		`'mode', 'build', 'model', 'reflection-1/Beam-1.0-501B-A23B', 'thoughtLevel', 'max', ` +
+		`'provider', 'reflection', 'status', 'completed', 'target', json('null'), 'unreadAt', 0) ` +
+		`WHERE json_extract(meta_json, '$.taskId') IS NULL;`
+}
+
 // mergeSQLiteInto merges the given tables from tmpPath into localPath using
 // INSERT OR IGNORE, skipping tables missing on either side. Never deletes.
 func mergeSQLiteInto(localPath, tmpPath string, tables []string) error {
@@ -274,6 +291,11 @@ func chatsPullCmd() *cobra.Command {
 						if _, err := os.Stat(localPath); err == nil {
 							if err := mergeSQLiteInto(localPath, tmpPath, c.mergeTables); err != nil {
 								fmt.Printf("    Warning: merge %s: %v\n", c.label, err)
+							}
+							if c.label == "zcode/tasks-index" {
+								if out, err := exec.Command("sqlite3", localPath, repairTaskMetaSQL()).CombinedOutput(); err != nil {
+									fmt.Printf("    Warning: meta_json repair: %v: %s\n", err, strings.TrimSpace(string(out)))
+								}
 							}
 						} else {
 							os.Rename(tmpPath, localPath)
@@ -404,6 +426,9 @@ func chatsPushCmd() *cobra.Command {
 							continue
 						}
 						sql.WriteString(fmt.Sprintf("INSERT OR IGNORE INTO main.%s SELECT * FROM r.%s;", t, t))
+					}
+					if c.label == "zcode/tasks-index" {
+						sql.WriteString(repairTaskMetaSQL())
 					}
 					mergeCmd := exec.Command("ssh", m.Host, "sqlite3", peerTarget)
 					mergeCmd.Stdin = strings.NewReader(sql.String())

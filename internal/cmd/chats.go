@@ -417,10 +417,17 @@ func chatsPushCmd() *cobra.Command {
 						fmt.Printf("    Warning: rsync %s: %v\n", peerTmp, err)
 						continue
 					}
+					// sqlite's ATTACH cannot expand "~" — resolve the peer's real
+					// home for paths embedded in the SQL below.
+					peerHome := strings.TrimSpace(string(func() []byte {
+						out, _ := exec.Command("ssh", m.Host, "echo $HOME").Output()
+						return out
+					}()))
+					peerTmpAbs := peerHome + strings.TrimPrefix(peerTmp, "~")
 					// Merge on the peer via stdin SQL (missing tables there are
 					// reported but don't abort the remaining statements).
 					var sql strings.Builder
-					sql.WriteString("PRAGMA busy_timeout=60000;ATTACH DATABASE '" + peerTmp + "' AS r;")
+					sql.WriteString("PRAGMA busy_timeout=60000;ATTACH DATABASE '" + peerTmpAbs + "' AS r;")
 					for _, t := range c.mergeTables {
 						if t == "*" {
 							continue

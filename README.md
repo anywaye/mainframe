@@ -251,3 +251,52 @@ Supported backends: Infisical (self-hosted or cloud).
 ## License
 
 MIT
+
+---
+
+## Role boundaries: mf · boax · any
+
+The Anywaye stack has three tools and each answers exactly one question. Before
+adding a feature, check the table: if a change makes mf answer another tool's
+question, extend the owner instead.
+
+| Tool | The only question it answers | Verb |
+|---|---|---|
+| **mf** | What should machine X look like, and is it converged? | converges |
+| **boax** | Where does untrusted work execute, and how is that world created and destroyed? | isolates |
+| **any** | What work is being done, and how does it complete and merge back? | orchestrates |
+
+mf is the control plane for machines. Its duties stop at: converge host state,
+publish box specs, declare fleet membership, replicate persistent state
+(chats), and hold the secrets mesh. It never creates boxes (boax's job), never
+runs or schedules agent work (any's job), and never executes inside sandboxes.
+
+### Contracts
+
+1. **mf publishes → boax consumes.** The box spec — base image, packages,
+   provision script, agent skills/MCP — lives here in the mf config repo and is
+   published to boax as `templates` + `profiles`. `sandbox.yml` + `sync.sh` are
+   the source of truth for what an agent box contains; boax config carries only
+   a projection of it. Host installs (`mf apply`) configure the *user's own
+   interactive* agent environment; box provisioning consumes the same
+   artifacts — same source, two consumers, not duplication.
+2. **mf fleet declares box hosts.** `fleet/*.yml` says which machines accept
+   sandboxes; hosts enroll via `boax setup` / devhost BYOC. mf does not place
+   or schedule anything.
+3. **Secrets**: mf owns the store and trust (age mesh, peer-synced). Consumers
+   (boax per-box injection, any run declarations) receive scoped credentials —
+   never the whole store.
+4. **Chats**: mf replicates persistent host agent state across the fleet. Run
+   transcripts are `any` artifacts on the host rollout; mf carries them, but
+   boxes hold no synced chat state.
+
+### The invariant
+
+**Only boax deletes boax-managed paths.** mf's destructive steps (`mf apply`
+steps, snapshot rotation) are human-gated, dry-run by default, restricted to an
+explicit allowlist, and may never be invoked by an agent or a run. Nothing in
+mf may name a real user home as a disposable path.
+
+*(This section is intentionally duplicated across the mf, boax, and any READMEs
+so the boundary is visible from whichever repo you are working in. Keep the
+copies in sync.)*

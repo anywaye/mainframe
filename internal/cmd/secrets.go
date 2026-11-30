@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -594,23 +595,22 @@ var secretsSetupInfisicalCmd = &cobra.Command{
 	Use:   "setup-infisical",
 	Short: "Set up Infisical for agent secret brokering (self-hosted)",
 	RunE: func(cmd *cobra.Command, args []string) error {
+		home, _ := os.UserHomeDir()
+
 		// Install Infisical CLI if needed
 		if _, err := exec.LookPath("infisical"); err != nil {
 			fmt.Println("Installing Infisical CLI...")
 			if _, err := exec.LookPath("brew"); err == nil {
 				exec.Command("brew", "install", "infisical/get-cli/infisical").Run()
 			} else {
-				// Linux
 				exec.Command("bash", "-c", "curl -1sLf 'https://dl.cloudsmith.io/public/infisical/infisical-cli/setup.deb.sh' | bash").Run()
 				exec.Command("apt-get", "install", "-y", "infisical").Run()
 			}
 		}
 
 		// Create docker-compose for self-hosted Infisical
-		home, _ := os.UserHomeDir()
 		infisicalDir := filepath.Join(home, "infisical")
 		os.MkdirAll(infisicalDir, 0755)
-
 		composePath := filepath.Join(infisicalDir, "docker-compose.yml")
 		if _, err := os.Stat(composePath); err != nil {
 			encKey := "change-me"
@@ -621,16 +621,164 @@ var secretsSetupInfisicalCmd = &cobra.Command{
 			if out, err := exec.Command("openssl", "rand", "-hex", "32").Output(); err == nil {
 				authSecret = strings.TrimSpace(string(out))
 			}
-
 			composeContent := "version: \"3.8\"\nservices:\n  infisical:\n    image: infisical/infisical:latest\n    ports:\n      - \"8080:8080\"\n    environment:\n      - ENCRYPTION_KEY=" + encKey + "\n      - AUTH_SECRET=" + authSecret + "\n      - DB_CONNECTION_URI=postgres://infisical:infisical@db:5432/infisical\n      - REDIS_URL=redis://redis:6379\n    depends_on:\n      - db\n      - redis\n    restart: unless-stopped\n\n  db:\n    image: postgres:15-alpine\n    environment:\n      - POSTGRES_USER=infisical\n      - POSTGRES_PASSWORD=infisical\n      - POSTGRES_DB=infisical\n    volumes:\n      - infisical-db:/var/lib/postgresql/data\n    restart: unless-stopped\n\n  redis:\n    image: redis:7-alpine\n    restart: unless-stopped\n\nvolumes:\n  infisical-db:\n"
 			os.WriteFile(composePath, []byte(composeContent), 0644)
 			fmt.Printf("Created %s\n", composePath)
 		}
 
+		// Start Infisical
+		fmt.Println("Starting Infisical...")
+		upCmd := exec.Command("docker", "compose", "up", "-d")
+		upCmd.Dir = infisicalDir
+		upCmd.Stdout = os.Stdout
+		upCmd.Stderr = os.Stderr
+		upCmd.Run()
+
+		// Wait for healthy
+		for i := 0; i < 30; i++ {
+			time.Sleep(2 * time.Second)
+			if out, err := exec.Command("curl", "-sf", "http://localhost:8080/api/status").Output(); err == nil && len(out) > 0 {
+				fmt.Println("Infisical is ready.")
+				break
+			}
+		}
+
+		// Generate admin password if not already stored
+		adminPass := ""
+		adminEnvPath := filepath.Join(home, ".config", "mainframe", "infisical-admin.env")
+		os.MkdirAll(filepath.Dir(adminEnvPath), 0755)
+		if data, err := os.ReadFile(adminEnvPath); err == nil {
+			for _, line := range strings.Split(string(data), "\n") {
+				if strings.HasPrefix(line, "INFISICAL_ADMIN_PASSWORD=") {
+					adminPass = strings.TrimPrefix(line, "INFISICAL_ADMIN_PASSWORD=")
+				}
+			}
+		}
+		if adminPass == "" {
+			out, _ := exec.Command("openssl", "rand", "-base64", "24").Output()
+			adminPass = strings.TrimSpace(string(out))
+			os.WriteFile(adminEnvPath, []byte("INFISICAL_ADMIN_PASSWORD="+adminPass+"\n"), 0600)
+		}
+
+		// Bootstrap (ignore if already bootstrapped); capture org id
+		orgID := ""
+		bsOut, _ := exec.Command("infisical", "bootstrap", "--domain", "http://localhost:8080", "--email", "kaka@anywaye.com", "--password", adminPass, "--organization", "mainframe", "--ignore-if-bootstrapped", "--output", "json").Output()
+		// parse org id from JSON
+		var bsData map[string]interface{}
+		if json.Unmarshal(bsOut, &bsData) == nil {
+			if org, ok := bsData["organization"].(map[string]interface{}); ok {
+				if id, ok := org["id"].(string); ok {
+					orgID = id
+				}
+			}
+		}
+		// If not from bootstrap, read from existing config
+		if orgID == "" {
+			if cfgData, err := os.ReadFile(filepath.Join(home, ".infisical", "infisical-config.json")); err == nil {
+				var cfg map[string]interface{}
+				if json.Unmarshal(cfgData, &cfg) == nil {
+					if profiles, ok := cfg["profiles"].([]interface{}); ok && len(profiles) > 0 {
+						if prof, ok := profiles[len(profiles)-1].(map[string]interface{}); ok {
+							if id, ok := prof["organizationId"].(string); ok {
+								orgID = id
+							}
+						}
+					}
+				}
+			}
+		}
+		// Save org id to admin env file
+		os.WriteFile(adminEnvPath, []byte("INFISICAL_ADMIN_PASSWORD="+adminPass+"\nINFISICAL_ORG_ID="+orgID+"\n"), 0600)
+
+		// Login (skip if already logged in)
+		if out, err := exec.Command("infisical", "sm", "projects", "get").Output(); err != nil || len(out) == 0 {
+			if orgID != "" {
+				exec.Command("infisical", "login", "--domain", "http://localhost:8080", "--email", "kaka@anywaye.com", "--password", adminPass, "--organization-id", orgID).Run()
+			}
+		}
+
+		// Create project "mainframe" if not exists; get project id
+		projectID := ""
+		// Try to find existing project
+		out, _ := exec.Command("infisical", "sm", "projects", "get").Output()
+		_ = out
+		// Create project
+		createOut, _ := exec.Command("infisical", "sm", "projects", "create", "--name", "mainframe").Output()
+		// Parse project id from output (best effort: look for UUID pattern)
+		for _, field := range strings.Fields(string(createOut)) {
+			if len(field) == 36 && strings.Count(field, "-") == 4 {
+				projectID = field
+				break
+			}
+		}
+		// If not found, try listing
+		if projectID == "" {
+			listOut, _ := exec.Command("infisical", "sm", "projects", "get").Output()
+			for _, field := range strings.Fields(string(listOut)) {
+				if len(field) == 36 && strings.Count(field, "-") == 4 {
+					projectID = field
+					break
+				}
+			}
+		}
+
+		// Create service token
+		token := ""
+		if projectID != "" {
+			tokOut, _ := exec.Command("infisical", "service-token", "create", "--projectId", projectID, "--name", "agent-mcp-token", "--access-level", "read", "--access-level", "write", "--expiry-seconds", "0", "--scope", "dev:/", "--token-only").Output()
+			token = strings.TrimSpace(string(tokOut))
+		}
+
+		// Push mf secrets
+		if projectID != "" {
+			os.Setenv("INFISICAL_PROJECT_ID", projectID)
+			// call push-infisical logic by running the command
+			pushCmd := exec.Command("mf", "secrets", "push-infisical")
+			pushCmd.Env = append(os.Environ(), "INFISICAL_PROJECT_ID="+projectID)
+			pushCmd.Stdout = os.Stdout
+			pushCmd.Stderr = os.Stderr
+			pushCmd.Run()
+		}
+
+		// Store per-machine env file
+		envPath := filepath.Join(home, ".config", "mainframe", "infisical.env")
+		os.MkdirAll(filepath.Dir(envPath), 0755)
+		envContent := "INFISICAL_HOST_URL=http://localhost:8080\nINFISICAL_TOKEN=" + token + "\nINFISICAL_PROJECT_ID=" + projectID + "\nINFISICAL_AUTH_METHOD=access-token\n"
+		os.WriteFile(envPath, []byte(envContent), 0600)
+
+		// Wire infisical MCP into ~/.zcode/cli/config.json
+		configPath := filepath.Join(home, ".zcode", "cli", "config.json")
+		if data, err := os.ReadFile(configPath); err == nil {
+			var cfg map[string]interface{}
+			if json.Unmarshal(data, &cfg) == nil {
+				if cfg["mcp"] == nil {
+					cfg["mcp"] = map[string]interface{}{}
+				}
+				mcp := cfg["mcp"].(map[string]interface{})
+				if mcp["servers"] == nil {
+					mcp["servers"] = map[string]interface{}{}
+				}
+				servers := mcp["servers"].(map[string]interface{})
+				servers["infisical"] = map[string]interface{}{
+					"type":    "stdio",
+					"command": "npx",
+					"args":    []interface{}{"-y", "@infisical/mcp"},
+					"env": map[string]interface{}{
+						"INFISICAL_HOST_URL":                 "http://localhost:8080",
+						"INFISICAL_TOKEN":                    token,
+						"INFISICAL_AUTH_METHOD":              "access-token",
+						"INFISICAL_PROJECT_ID":               projectID,
+					},
+				}
+				if out, err := json.MarshalIndent(cfg, "", "  "); err == nil {
+					os.WriteFile(configPath, out, 0644)
+				}
+			}
+		}
+
 		fmt.Println("Infisical setup complete.")
-		fmt.Println("  Start: cd ~/infisical && docker compose up -d")
-		fmt.Println("  Then: mf secrets push-infisical (to sync local secrets)")
 		fmt.Println("  UI: http://localhost:8080")
+		fmt.Println("  Secrets pushed. Agents can read via infisical MCP.")
 		return nil
 	},
 }

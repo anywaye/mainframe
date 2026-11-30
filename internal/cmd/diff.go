@@ -53,9 +53,19 @@ var diffCmd = &cobra.Command{
 						ripgrep) cmd="rg" ;;
 						neovim) cmd="nvim" ;;
 						postgresql) cmd="psql" ;;
+						bat) cmd="batcat" ;;
+						ruby) cmd="ruby" ;;
 						*) cmd="$pkg" ;;
 					esac
-					if ! command -v "$cmd" &>/dev/null && ! brew list "$pkg" &>/dev/null 2>&1; then
+					found=0
+					if command -v "$cmd" &>/dev/null; then
+						found=1
+					elif command -v mise &>/dev/null && mise ls 2>/dev/null | grep -q "^$pkg"; then
+						found=1
+					elif brew list "$pkg" &>/dev/null 2>&1; then
+						found=1
+					fi
+					if [ "$found" = "0" ]; then
 						missing="$missing $pkg"
 					fi
 				done < packages.conf
@@ -259,6 +269,30 @@ func runDiffStep(name, script, configDir string) {
 	cmd := exec.Command("bash", "-c", script)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+	// Ensure common tool locations are on PATH (homebrew, mise, ~/.local/bin)
+	home, _ := os.UserHomeDir()
+	extra := []string{
+		filepath.Join(home, ".local", "bin"),
+		filepath.Join(home, ".cargo", "bin"),
+		"/opt/homebrew/bin",
+		"/usr/local/bin",
+	}
+	// Add mise shims if present
+	miseShims := filepath.Join(home, ".local", "share", "mise", "shims")
+	if _, err := os.Stat(miseShims); err == nil {
+		extra = append(extra, miseShims)
+	}
+	path := strings.Join(extra, string(os.PathListSeparator)) + string(os.PathListSeparator) + os.Getenv("PATH")
+	env := append([]string{}, os.Environ()...)
+	// Replace PATH in env
+	filtered := []string{}
+	for _, e := range env {
+		if !strings.HasPrefix(e, "PATH=") {
+			filtered = append(filtered, e)
+		}
+	}
+	filtered = append(filtered, "PATH="+path)
+	cmd.Env = filtered
 	cmd.Run()
 }
 

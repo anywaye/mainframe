@@ -626,6 +626,13 @@ var secretsSetupInfisicalCmd = &cobra.Command{
 			fmt.Printf("Created %s\n", composePath)
 		}
 
+		// Check docker
+		if _, err := exec.LookPath("docker"); err != nil {
+			fmt.Println("Docker not found. Install Docker first (e.g., OrbStack on Mac, or apt install docker.io on Linux).")
+			fmt.Println("Skipping Infisical setup.")
+			return nil
+		}
+
 		// Start Infisical
 		fmt.Println("Starting Infisical...")
 		upCmd := exec.Command("docker", "compose", "up", "-d")

@@ -222,8 +222,20 @@ func applySkills(dryRun bool) {
 		fmt.Println("  No skills/ directory. Skipping.")
 		return
 	}
+	pruneIfPossible := func(dry bool) {
+		home, homeErr := os.UserHomeDir()
+		configDir, configErr := skillsConfigDir()
+		if homeErr != nil || configErr != nil {
+			fmt.Println("  Warning: cannot resolve config repo or home; skipping skill prune")
+			return
+		}
+		if err := pruneSkills(configDir, home, dry); err != nil {
+			fmt.Printf("  Warning: prune skills: %v\n", err)
+		}
+	}
 	if dryRun {
 		fmt.Println("  [dry-run] Would sync skills/ → ~/.agents/skills/")
+		pruneIfPossible(true)
 		return
 	}
 	runShellStep("sync skills", `
@@ -231,6 +243,7 @@ func applySkills(dryRun bool) {
 		cp -r skills/* "$HOME/.agents/skills/" 2>/dev/null || true
 		echo "  Skills synced"
 	`)
+	pruneIfPossible(false)
 }
 
 // applyBinScripts syncs custom bin scripts.
@@ -262,7 +275,6 @@ func applyBinScripts(dryRun bool) {
 		done
 	`)
 }
-
 
 // applyCustomInstalls runs custom install scripts from install/ directory.
 func applyCustomInstalls(dryRun bool) {

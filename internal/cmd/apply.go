@@ -5,8 +5,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"time"
 	"strings"
+	"time"
 
 	"github.com/anywaye/mainframe/internal/assets"
 	"github.com/spf13/cobra"
@@ -191,8 +191,7 @@ WARNING: Do not run on production servers. Use 'mf setup --prod' for production.
 		if applyEnv != "" {
 			applyMode = applyEnv
 		} else if applyMode != "" {
-			// backward compat: --mode=prod/dev maps to env
-			applyMode = applyMode
+			// backward compat: --mode=prod/dev already populated applyMode
 		} else {
 			// Auto-detect from mainframe.yml or env var
 			if envVar := os.Getenv("INFISICAL_ENV"); envVar != "" {

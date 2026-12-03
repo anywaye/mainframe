@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -187,16 +188,34 @@ var diffCmd = &cobra.Command{
 
 		// Check skills
 		fmt.Println("\n[skills]")
-		skillsPath := filepath.Join(home, ".agents", "skills")
-		if entries, err := os.ReadDir(skillsPath); err == nil {
-			fmt.Printf("  ~/.agents/skills/: %d skills installed\n", len(entries))
+		installed, _ := installedSkillPaths(home)
+		configPaths, configErr := configSkillPaths(configDir)
+		if configErr != nil {
+			fmt.Println("  Config repo skills/: missing")
 		} else {
-			fmt.Println("  ~/.agents/skills/: missing")
+			fmt.Printf("  Config repo skills/: %d skills\n", len(configPaths))
 		}
-		// Compare with config repo
-		configSkills := filepath.Join(configDir, "skills")
-		if entries, err := os.ReadDir(configSkills); err == nil {
-			fmt.Printf("  Config repo skills/: %d skill directories\n", len(entries))
+		fmt.Printf("  ~/.agents/skills/: %d skills installed\n", len(installed))
+		if manifest, err := loadManagedManifest(home); err == nil {
+			stale, missing := []string{}, []string{}
+			for _, path := range manifest.Paths {
+				if _, ok := configPaths[path]; !ok {
+					stale = append(stale, path)
+				}
+			}
+			for path := range configPaths {
+				if _, ok := installed[path]; !ok {
+					missing = append(missing, path)
+				}
+			}
+			sort.Strings(stale)
+			sort.Strings(missing)
+			if len(stale) > 0 {
+				fmt.Printf("  Stale managed: %s\n", strings.Join(stale, ", "))
+			}
+			if len(missing) > 0 {
+				fmt.Printf("  Missing installs: %s\n", strings.Join(missing, ", "))
+			}
 		}
 
 		// Check bin scripts

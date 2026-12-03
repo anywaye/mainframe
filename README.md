@@ -116,6 +116,12 @@ Every directory is optional. The framework applies what's there, skips what's no
 | `mf capture` | Scan current machine → generate config |
 | `mf diff` | Show differences between machine and config |
 | `mf sync` | Sync config between machines |
+| `mf skills list` | List configured and installed skills |
+| `mf skills add <path>` | Copy a skill into the config repo and stage it |
+| `mf skills remove <name...>` | Remove a skill from config and managed installs |
+| `mf skills sync` | Copy skills from config and prune stale managed skills |
+
+`mf apply` syncs the managed-skill manifest to the full config set, so skills added to the config are tracked and skills removed from it are pruned on the next apply. `mf skills remove` shows an exact plan first; unmanaged or personal skills are never removed without `--force`.
 
 ### Project management
 | Command | Description |

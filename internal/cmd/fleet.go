@@ -61,7 +61,7 @@ var fleetCreateCmd = &cobra.Command{
 				configDir = dir
 			} else {
 				home, _ := os.UserHomeDir()
-				for _, d := range []string{".mainframe", "mainframe"} {
+				for _, d := range []string{".mainframe", "mainframe", ".mainframe/mainframe"} {
 					if _, err := os.Stat(filepath.Join(home, d, "mainframe.yml")); err == nil {
 						configDir = filepath.Join(home, d)
 						break

@@ -56,7 +56,8 @@ Removing a skill from the config repo today leaves it installed on this machine 
 ```
 
 - Written atomically (temp file + rename) with mode 0644.
-- Missing file: seed it with all config skill paths after a successful copy, so pre-existing installs become tracked.
+- Missing file: seed it with all config skill paths, so pre-existing installs become tracked.
+- On **every** apply, the manifest is synced to the complete set of config rel paths. This registers newly added skills as managed and drops stale ones; it must never be a remove-only update.
 - Malformed/unsupported version: return an error and make no changes; do not silently drop tracking.
 - The dot-prefixed name means the shell `cp -r skills/*` step never copies it.
 
@@ -64,32 +65,34 @@ Removing a skill from the config repo today leaves it installed on this machine 
 
 - `mf skills list` — read-only. Config section and installed section with markers: `managed`, `local-only`, `stale`.
 - `mf skills add <path> [--group common] [--name name]` — validate source has `SKILL.md`, reject invalid names, copy into `<configDir>/skills/<group>/<name>`, `git add` it.
-- `mf skills remove <name...> [--group group] [--dry-run] [--yes] [--keep-installed] [--force] [--commit]` — print a plan of exact paths, then: `git rm -r` the config paths, delete managed installs, update the manifest, optionally commit. Unmanaged same-name installs are reported and skipped unless `--force`. `--keep-installed` removes only from config. Without `--yes`, require confirmation on a TTY.
+- `mf skills remove <name...> [--group group] [--dry-run] [--yes] [--keep-installed] [--force] [--commit]` — print a plan of exact paths, then: `git rm -r` the config paths, delete managed installs, update the manifest, optionally commit. Unmanaged same-name installs are reported and skipped unless `--force`. `--group` restricts config, managed-install, and unmanaged matches. `--keep-installed` removes only from config **and drops the path from the manifest**, so the existing install survives as unmanaged and is explicitly reported. Without `--yes`, require confirmation on a TTY.
 - `mf skills sync` — thin wrapper around the same apply-skills step (`mf apply --only skills` equivalent), so convergence has an obvious command name.
 
 ## Data flow: remove
 
-1. Resolve config dir (cwd with `mainframe.yml`, then `MAINFRAME_DIR`), validate every name.
+1. Resolve config dir with the shared `resolveConfigDir` (cwd with `mainframe.yml`, then `MAINFRAME_DIR`, then `~/.mainframe/mainframe`, `~/.mainframe`, `~/mainframe`), validate every name.
 2. Build plan: config paths matching name(s), managed installed paths from manifest matching name(s), unmanaged installed paths matching name(s).
 3. Print plan; abort on validation error or empty plan. Ask for confirmation unless `--yes`/`--dry-run`.
-4. Stage config deletions with `git -C <configDir> rm -r --ignore-unmatch -- <paths>` (plain `os.RemoveAll` outside a git repo). Do this before any install deletion so a git failure leaves the machine untouched.
+4. Stage config deletions with `git -C <configDir> rm -r --quiet --ignore-unmatch -- <paths>`, where each pathspec is repo-root-relative (`skills/<group>/<name>`), never absolute (plain `os.RemoveAll` outside a git repo). Do this before any install deletion so a git failure leaves the machine untouched.
 5. Delete managed install paths with `os.RemoveAll` on the exact path (symlink-safe).
 6. Rewrite manifest without the removed paths.
 7. Optional `--commit` creates a local commit; default is staged-only, matching the user's no-unrequested-commits rule.
 
 ## Data flow: apply pruning
 
-1. Existing `cp -r skills/* ~/.agents/skills/` runs unchanged.
-2. Load manifest (seed from config paths if absent; error if corrupt).
-3. Compute config path set. For each manifest path not in that set, `os.RemoveAll` the install path (if present) and drop it from the manifest.
-4. Write manifest. In `--dry-run`, print planned removals and write nothing.
-5. If no config dir can be resolved, skip pruning and emit a warning — never guess a home directory.
+1. Existing `cp -r skills/* ~/.agents/skills/` runs unchanged. `runShellStep` warns on copy failure; the manifest sync still runs (tracking a path whose copy failed is safe because removal uses `os.RemoveAll` on the exact path).
+2. Load manifest with the shared resolver result (seed from config paths if absent; error if corrupt).
+3. Compute config path set. For each manifest path not in that set, `os.RemoveAll` the install path (if present).
+4. Write manifest as the **full config path set**, which registers newly added skills and drops stale ones. In `--dry-run`, print planned removals and write nothing.
+5. Pruning is invoked in both branches of `applySkills`: before the existing early return when `dryRun=true`, and after the copy when `dryRun=false`.
+6. If no config dir can be resolved, skip pruning and emit a warning — never guess a home directory.
 
 ## Error handling
 
-- Invalid names, missing config repo, corrupt manifest, failed git operations, and failed install deletions are errors with actionable messages.
+- Invalid names, corrupt manifest, failed git operations, and failed install deletions are errors with actionable messages. Missing config repo is an error for skills commands but only a warning for `applySkills` pruning.
 - Symlink targets are never followed for removal; tests assert the target survives.
 - Personal skills under `~/.config/opencode/skills` are never touched, even with `--force`.
+- A test must cover the full lifecycle: add → apply → remove → apply on a second simulated home, proving new skills are tracked and removals converge.
 
 ## Testing
 

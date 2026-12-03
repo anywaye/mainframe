@@ -337,3 +337,119 @@ func TestExecuteRemovalCanCommit(t *testing.T) {
 		t.Errorf("commit subject = %q", subject)
 	}
 }
+func TestPruneSkills(t *testing.T) {
+	f := newSkillFixture(t)
+	if err := pruneSkills(f.configDir, f.home, false); err != nil {
+		t.Fatal(err)
+	}
+	if fileExists(filepath.Join(f.home, ".agents", "skills", "common", "bar", "SKILL.md")) {
+		t.Error("stale common/bar was not removed")
+	}
+	if !fileExists(filepath.Join(f.home, ".agents", "skills", "common", "foo", "SKILL.md")) {
+		t.Error("current common/foo was removed")
+	}
+	if !fileExists(filepath.Join(f.home, ".agents", "skills", "any", "foo", "SKILL.md")) {
+		t.Error("local-only any/foo was removed")
+	}
+	manifest, err := loadManagedManifest(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Paths) != 1 || manifest.Paths[0] != "common/foo" {
+		t.Errorf("manifest = %+v, want only common/foo", manifest)
+	}
+}
+
+func TestPruneSkillsSeedsManifest(t *testing.T) {
+	configDir := t.TempDir()
+	home := t.TempDir()
+	writeSkillFile(t, filepath.Join(configDir, "skills", "common", "foo", "SKILL.md"))
+	writeSkillFile(t, filepath.Join(home, ".agents", "skills", "common", "foo", "SKILL.md"))
+	if err := pruneSkills(configDir, home, false); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := loadManagedManifest(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Paths) != 1 || manifest.Paths[0] != "common/foo" {
+		t.Errorf("manifest = %+v, want seeded common/foo", manifest)
+	}
+}
+
+func TestPruneSkillsDryRun(t *testing.T) {
+	f := newSkillFixture(t)
+	if err := pruneSkills(f.configDir, f.home, true); err != nil {
+		t.Fatal(err)
+	}
+	if !fileExists(filepath.Join(f.home, ".agents", "skills", "common", "bar", "SKILL.md")) {
+		t.Error("dry-run removed common/bar")
+	}
+	manifest, err := loadManagedManifest(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Paths) != 2 {
+		t.Errorf("dry-run rewrote manifest: %+v", manifest)
+	}
+}
+
+func TestCopyDirSkipsManagedManifest(t *testing.T) {
+	src := t.TempDir()
+	dst := t.TempDir()
+	writeSkillFile(t, filepath.Join(src, "foo", "SKILL.md"))
+	if err := os.WriteFile(filepath.Join(src, managedManifestName), []byte("{}"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	copyDirWithSkip(src, dst, managedManifestName)
+	if fileExists(filepath.Join(dst, managedManifestName)) {
+		t.Error("managed manifest was copied into config")
+	}
+	if !fileExists(filepath.Join(dst, "foo", "SKILL.md")) {
+		t.Error("skill file was not copied")
+	}
+}
+
+func TestSkillsLifecycleAcrossHomes(t *testing.T) {
+	configDir := t.TempDir()
+	homeA := t.TempDir()
+	homeB := t.TempDir()
+	writeSkillFile(t, filepath.Join(configDir, "skills", "common", "foo", "SKILL.md"))
+	writeSkillFile(t, filepath.Join(homeA, ".agents", "skills", "common", "foo", "SKILL.md"))
+	if err := pruneSkills(configDir, homeA, false); err != nil {
+		t.Fatal(err)
+	}
+	manifestA, _ := loadManagedManifest(homeA)
+	if !containsString(manifestA.Paths, "common/foo") {
+		t.Fatalf("apply did not register new skill: %+v", manifestA)
+	}
+
+	gitRun(t, configDir, "init", "-q")
+	gitRun(t, configDir, "config", "user.email", "test@example.com")
+	gitRun(t, configDir, "config", "user.name", "Test")
+	gitRun(t, configDir, "add", ".")
+	gitRun(t, configDir, "commit", "-qm", "init")
+	plan, err := buildRemovalPlan(configDir, homeA, []string{"foo"}, "", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := executeRemoval(configDir, homeA, plan, false); err != nil {
+		t.Fatal(err)
+	}
+
+	// Second machine still has the old install and manifest entry, then pulls config and applies.
+	writeSkillFile(t, filepath.Join(homeB, ".agents", "skills", "common", "foo", "SKILL.md"))
+	if err := saveManagedManifest(homeB, &managedManifest{Version: 1, Paths: []string{"common/foo"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pruneSkills(configDir, homeB, false); err != nil {
+		t.Fatal(err)
+	}
+	if fileExists(filepath.Join(homeB, ".agents", "skills", "common", "foo", "SKILL.md")) {
+		t.Error("removal did not converge on second home")
+	}
+	manifestB, _ := loadManagedManifest(homeB)
+	if len(manifestB.Paths) != 0 {
+		t.Errorf("second home manifest = %+v, want empty", manifestB)
+	}
+}

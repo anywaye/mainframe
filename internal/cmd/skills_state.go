@@ -154,17 +154,18 @@ func saveManagedManifest(home string, manifest *managedManifest) error {
 	}
 	return nil
 }
+
 type skillTarget struct {
 	Rel string
 	Abs string
 }
 
 type removalPlan struct {
-	Config      []skillTarget
-	Install     []skillTarget
-	Unmanaged   []skillTarget
+	Config       []skillTarget
+	Install      []skillTarget
+	Unmanaged    []skillTarget
 	DropManifest []string
-	Names       []string
+	Names        []string
 }
 
 func matchSkillGroup(rel, group string) bool {
@@ -311,4 +312,51 @@ func executeRemoval(configDir, home string, plan *removalPlan, doCommit bool) er
 		}
 	}
 	return nil
+}
+
+// pruneSkills syncs the managed manifest to the full config skill set.
+func pruneSkills(configDir, home string, dryRun bool) error {
+	manifest, err := loadManagedManifest(home)
+	if err != nil {
+		return err
+	}
+	configPaths, err := configSkillPaths(configDir)
+	if err != nil {
+		return err
+	}
+	installedPaths, err := installedSkillPaths(home)
+	if err != nil {
+		return err
+	}
+
+	stale := make([]string, 0)
+	for _, path := range manifest.Paths {
+		if _, ok := configPaths[path]; !ok {
+			stale = append(stale, path)
+		}
+	}
+	sort.Strings(stale)
+	if dryRun {
+		for _, path := range stale {
+			fmt.Printf("  [dry-run] Would remove stale managed skill %s\n", path)
+		}
+		return nil
+	}
+	for _, path := range stale {
+		abs, ok := installedPaths[path]
+		if !ok {
+			continue
+		}
+		if err := os.RemoveAll(abs); err != nil {
+			return fmt.Errorf("remove stale managed skill %s: %w", path, err)
+		}
+		fmt.Printf("  Removed stale managed skill %s\n", path)
+	}
+
+	managed := make([]string, 0, len(configPaths))
+	for path := range configPaths {
+		managed = append(managed, path)
+	}
+	sort.Strings(managed)
+	return saveManagedManifest(home, &managedManifest{Version: 1, Paths: managed})
 }

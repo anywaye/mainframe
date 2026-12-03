@@ -169,7 +169,7 @@ a mainframe config repository. Use --output to specify the output directory.`,
 		os.MkdirAll(skillsDir, 0755)
 		srcSkills := filepath.Join(home, ".agents", "skills")
 		if _, err := os.Stat(srcSkills); err == nil {
-			copyDir(srcSkills, skillsDir)
+			copyDirWithSkip(srcSkills, skillsDir, managedManifestName)
 			entries, _ := os.ReadDir(skillsDir)
 			fmt.Printf("  Captured %d skills\n", len(entries))
 		}
@@ -270,9 +270,16 @@ func copyFile(src, dst string) {
 }
 
 func copyDir(src, dst string) {
+	copyDirWithSkip(src, dst, "")
+}
+
+func copyDirWithSkip(src, dst, skipName string) {
 	os.MkdirAll(dst, 0755)
 	filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() {
+			return nil
+		}
+		if skipName != "" && filepath.Base(path) == skipName {
 			return nil
 		}
 		rel, _ := filepath.Rel(src, path)

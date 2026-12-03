@@ -276,7 +276,7 @@ func copyDir(src, dst string) {
 func copyDirWithSkip(src, dst, skipName string) {
 	os.MkdirAll(dst, 0755)
 	filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
+		if err != nil || info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return nil
 		}
 		if skipName != "" && filepath.Base(path) == skipName {

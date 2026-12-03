@@ -360,3 +360,28 @@ func pruneSkills(configDir, home string, dryRun bool) error {
 	sort.Strings(managed)
 	return saveManagedManifest(home, &managedManifest{Version: 1, Paths: managed})
 }
+
+// addSkillToConfig copies an external skill into the config repo and stages it.
+func addSkillToConfig(configDir, src, group, name string) error {
+	if err := validateSkillNames([]string{group, name}); err != nil {
+		return err
+	}
+	if !fileExists(filepath.Join(src, "SKILL.md")) {
+		return fmt.Errorf("source %s has no SKILL.md", src)
+	}
+	dst := filepath.Join(configDir, "skills", group, name)
+	if _, err := os.Stat(dst); err == nil {
+		return fmt.Errorf("skill %s/%s already exists", group, name)
+	}
+	copyDirWithSkip(src, dst, managedManifestName)
+	if !fileExists(filepath.Join(dst, "SKILL.md")) {
+		return fmt.Errorf("failed to copy skill %s into %s", src, dst)
+	}
+	if exec.Command("git", "-C", configDir, "rev-parse", "--is-inside-work-tree").Run() == nil {
+		rel := filepath.ToSlash(filepath.Join("skills", group, name))
+		if out, err := exec.Command("git", "-C", configDir, "add", "--", rel).CombinedOutput(); err != nil {
+			return fmt.Errorf("git add failed: %s: %w", strings.TrimSpace(string(out)), err)
+		}
+	}
+	return nil
+}

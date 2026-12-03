@@ -453,3 +453,53 @@ func TestSkillsLifecycleAcrossHomes(t *testing.T) {
 		t.Errorf("second home manifest = %+v, want empty", manifestB)
 	}
 }
+
+func TestAddSkillToConfig(t *testing.T) {
+	configDir := t.TempDir()
+	gitRun(t, configDir, "init", "-q")
+	gitRun(t, configDir, "config", "user.email", "test@example.com")
+	gitRun(t, configDir, "config", "user.name", "Test")
+	src := t.TempDir()
+	writeSkillFile(t, filepath.Join(src, "SKILL.md"))
+	if err := os.WriteFile(filepath.Join(src, "extra.txt"), []byte("extra"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, managedManifestName), []byte("{}"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := addSkillToConfig(configDir, src, "common", "new-skill"); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(configDir, "skills", "common", "new-skill")
+	if !fileExists(filepath.Join(dst, "SKILL.md")) || !fileExists(filepath.Join(dst, "extra.txt")) {
+		t.Error("skill files were not copied")
+	}
+	if fileExists(filepath.Join(dst, managedManifestName)) {
+		t.Error("manifest was copied with the skill")
+	}
+	if out := gitRun(t, configDir, "status", "--porcelain"); !strings.Contains(out, "skills/common/new-skill/SKILL.md") {
+		t.Errorf("git status = %q, want staged skill", out)
+	}
+	if err := addSkillToConfig(configDir, src, "common", "new-skill"); err == nil {
+		t.Error("addSkillToConfig overwrote an existing skill")
+	}
+}
+
+func TestAddSkillToConfigRejectsInvalidInput(t *testing.T) {
+	configDir := t.TempDir()
+	srcWithoutSkill := t.TempDir()
+	if err := addSkillToConfig(configDir, srcWithoutSkill, "common", "foo"); err == nil {
+		t.Error("addSkillToConfig accepted source without SKILL.md")
+	}
+	src := t.TempDir()
+	writeSkillFile(t, filepath.Join(src, "SKILL.md"))
+	for _, name := range []string{"../evil", "a/b"} {
+		if err := addSkillToConfig(configDir, src, "common", name); err == nil {
+			t.Errorf("addSkillToConfig accepted invalid name %q", name)
+		}
+	}
+	if err := addSkillToConfig(configDir, src, "../evil", "foo"); err == nil {
+		t.Error("addSkillToConfig accepted invalid group")
+	}
+}

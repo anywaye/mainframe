@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -149,6 +151,164 @@ func saveManagedManifest(home string, manifest *managedManifest) error {
 	if err := os.Rename(tmp, path); err != nil {
 		os.Remove(tmp)
 		return err
+	}
+	return nil
+}
+type skillTarget struct {
+	Rel string
+	Abs string
+}
+
+type removalPlan struct {
+	Config      []skillTarget
+	Install     []skillTarget
+	Unmanaged   []skillTarget
+	DropManifest []string
+	Names       []string
+}
+
+func matchSkillGroup(rel, group string) bool {
+	if group == "" {
+		return true
+	}
+	parts := strings.SplitN(rel, "/", 2)
+	return parts[0] == group
+}
+
+// buildRemovalPlan lists config and managed install paths for the given skill names.
+func buildRemovalPlan(configDir, home string, names []string, group string, force, keepInstalled bool) (*removalPlan, error) {
+	if err := validateSkillNames(names); err != nil {
+		return nil, err
+	}
+	configPaths, err := configSkillPaths(configDir)
+	if err != nil {
+		return nil, err
+	}
+	installedPaths, err := installedSkillPaths(home)
+	if err != nil {
+		return nil, err
+	}
+	manifest, err := loadManagedManifest(home)
+	if err != nil {
+		return nil, err
+	}
+	managed := make(map[string]bool, len(manifest.Paths))
+	for _, path := range manifest.Paths {
+		managed[path] = true
+	}
+
+	plan := &removalPlan{Names: names}
+	for _, name := range names {
+		for rel, abs := range configPaths {
+			if filepath.Base(rel) == name && matchSkillGroup(rel, group) {
+				plan.Config = append(plan.Config, skillTarget{Rel: rel, Abs: abs})
+			}
+		}
+		for rel, abs := range installedPaths {
+			if filepath.Base(rel) != name || !matchSkillGroup(rel, group) {
+				continue
+			}
+			if managed[rel] {
+				plan.DropManifest = append(plan.DropManifest, rel)
+				if !keepInstalled {
+					plan.Install = append(plan.Install, skillTarget{Rel: rel, Abs: abs})
+				} else {
+					plan.Unmanaged = append(plan.Unmanaged, skillTarget{Rel: rel, Abs: abs})
+				}
+				continue
+			}
+			if force && !keepInstalled {
+				plan.Install = append(plan.Install, skillTarget{Rel: rel, Abs: abs})
+			} else {
+				plan.Unmanaged = append(plan.Unmanaged, skillTarget{Rel: rel, Abs: abs})
+			}
+		}
+	}
+
+	dedupeTargets := func(targets []skillTarget) []skillTarget {
+		seen := make(map[string]bool, len(targets))
+		result := make([]skillTarget, 0, len(targets))
+		for _, target := range targets {
+			if !seen[target.Rel] {
+				seen[target.Rel] = true
+				result = append(result, target)
+			}
+		}
+		sort.Slice(result, func(i, j int) bool { return result[i].Rel < result[j].Rel })
+		return result
+	}
+	plan.Config = dedupeTargets(plan.Config)
+	plan.Install = dedupeTargets(plan.Install)
+	plan.Unmanaged = dedupeTargets(plan.Unmanaged)
+
+	seenDrop := make(map[string]bool, len(plan.DropManifest))
+	drops := make([]string, 0, len(plan.DropManifest))
+	for _, path := range plan.DropManifest {
+		if !seenDrop[path] {
+			seenDrop[path] = true
+			drops = append(drops, path)
+		}
+	}
+	sort.Strings(drops)
+	plan.DropManifest = drops
+	return plan, nil
+}
+
+// executeRemoval stages config deletions, deletes managed installs, and updates the manifest.
+func executeRemoval(configDir, home string, plan *removalPlan, doCommit bool) error {
+	relPaths := make([]string, 0, len(plan.Config))
+	for _, target := range plan.Config {
+		rel, err := filepath.Rel(configDir, target.Abs)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("skill %s is outside config repo %s", target.Rel, configDir)
+		}
+		relPaths = append(relPaths, filepath.ToSlash(rel))
+	}
+	if len(relPaths) > 0 {
+		inGit := exec.Command("git", "-C", configDir, "rev-parse", "--is-inside-work-tree").Run() == nil
+		if inGit {
+			args := append([]string{"-C", configDir, "rm", "-r", "--quiet", "--ignore-unmatch", "--"}, relPaths...)
+			if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+				return fmt.Errorf("git rm failed: %s: %w", strings.TrimSpace(string(out)), err)
+			}
+		} else {
+			for _, target := range plan.Config {
+				if err := os.RemoveAll(target.Abs); err != nil {
+					return fmt.Errorf("remove config skill %s: %w", target.Rel, err)
+				}
+			}
+		}
+	}
+
+	for _, target := range plan.Install {
+		if err := os.RemoveAll(target.Abs); err != nil {
+			return fmt.Errorf("remove installed skill %s: %w", target.Rel, err)
+		}
+	}
+
+	manifest, err := loadManagedManifest(home)
+	if err != nil {
+		return err
+	}
+	drop := make(map[string]bool, len(plan.DropManifest))
+	for _, path := range plan.DropManifest {
+		drop[path] = true
+	}
+	kept := make([]string, 0, len(manifest.Paths))
+	for _, path := range manifest.Paths {
+		if !drop[path] {
+			kept = append(kept, path)
+		}
+	}
+	if err := saveManagedManifest(home, &managedManifest{Version: 1, Paths: kept}); err != nil {
+		return err
+	}
+
+	if doCommit {
+		message := "Remove skills: " + strings.Join(plan.Names, ", ")
+		if out, err := exec.Command("git", "-C", configDir, "commit", "-m", message).CombinedOutput(); err != nil {
+			return fmt.Errorf("git commit failed: %s: %w", strings.TrimSpace(string(out)), err)
+		}
 	}
 	return nil
 }

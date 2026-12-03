@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -118,5 +120,220 @@ func TestManagedManifestRejectsCorruptAndUnsupportedVersion(t *testing.T) {
 				t.Error("loadManagedManifest() accepted invalid manifest")
 			}
 		})
+	}
+}
+func gitRun(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v failed: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+type skillFixture struct {
+	configDir string
+	home      string
+}
+
+func newSkillFixture(t *testing.T) skillFixture {
+	t.Helper()
+	f := skillFixture{configDir: t.TempDir(), home: t.TempDir()}
+	writeSkillFile(t, filepath.Join(f.configDir, "skills", "common", "foo", "SKILL.md"))
+	writeSkillFile(t, filepath.Join(f.home, ".agents", "skills", "common", "foo", "SKILL.md"))
+	writeSkillFile(t, filepath.Join(f.home, ".agents", "skills", "common", "bar", "SKILL.md"))
+	writeSkillFile(t, filepath.Join(f.home, ".agents", "skills", "any", "foo", "SKILL.md"))
+	if err := saveManagedManifest(f.home, &managedManifest{Version: 1, Paths: []string{"common/foo", "common/bar"}}); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func targetsHave(ts []skillTarget, rel string) bool {
+	for _, target := range ts {
+		if target.Rel == rel {
+			return true
+		}
+	}
+	return false
+}
+
+func TestBuildRemovalPlan(t *testing.T) {
+	f := newSkillFixture(t)
+
+	plan, err := buildRemovalPlan(f.configDir, f.home, []string{"foo"}, "", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !targetsHave(plan.Config, "common/foo") || !targetsHave(plan.Install, "common/foo") {
+		t.Errorf("plan = %+v, want config and managed install for common/foo", plan)
+	}
+	if !targetsHave(plan.Unmanaged, "any/foo") {
+		t.Errorf("plan = %+v, want unmanaged any/foo", plan)
+	}
+	if targetsHave(plan.Install, "common/bar") {
+		t.Errorf("plan = %+v, should not include common/bar", plan)
+	}
+
+	forced, err := buildRemovalPlan(f.configDir, f.home, []string{"foo"}, "", true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !targetsHave(forced.Install, "any/foo") || len(forced.Unmanaged) != 0 {
+		t.Errorf("forced plan = %+v, want any/foo promoted to install", forced)
+	}
+
+	grouped, err := buildRemovalPlan(f.configDir, f.home, []string{"foo"}, "common", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(grouped.Unmanaged) != 0 || !targetsHave(grouped.Install, "common/foo") {
+		t.Errorf("grouped plan = %+v, want only common/foo", grouped)
+	}
+
+	kept, err := buildRemovalPlan(f.configDir, f.home, []string{"foo"}, "", false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(kept.Install) != 0 || !targetsHave(kept.Config, "common/foo") {
+		t.Errorf("keep-installed plan = %+v, want config only", kept)
+	}
+	if !containsString(kept.DropManifest, "common/foo") {
+		t.Errorf("keep-installed plan = %+v, want common/foo dropped from manifest", kept)
+	}
+
+	if _, err := buildRemovalPlan(f.configDir, f.home, []string{"../evil"}, "", false, false); err == nil {
+		t.Error("buildRemovalPlan accepted invalid name")
+	}
+}
+
+func containsString(items []string, want string) bool {
+	for _, item := range items {
+		if item == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestExecuteRemoval(t *testing.T) {
+	f := newSkillFixture(t)
+	gitRun(t, f.configDir, "init", "-q")
+	gitRun(t, f.configDir, "config", "user.email", "test@example.com")
+	gitRun(t, f.configDir, "config", "user.name", "Test")
+	gitRun(t, f.configDir, "add", ".")
+	gitRun(t, f.configDir, "commit", "-qm", "init")
+
+	plan, err := buildRemovalPlan(f.configDir, f.home, []string{"foo"}, "", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := executeRemoval(f.configDir, f.home, plan, false); err != nil {
+		t.Fatal(err)
+	}
+
+	configSkill := filepath.Join(f.configDir, "skills", "common", "foo")
+	install := filepath.Join(f.home, ".agents", "skills", "common", "foo")
+	if fileExists(filepath.Join(configSkill, "SKILL.md")) {
+		t.Error("config skill still exists")
+	}
+	if fileExists(filepath.Join(install, "SKILL.md")) {
+		t.Error("managed install still exists")
+	}
+	if !fileExists(filepath.Join(f.home, ".agents", "skills", "common", "bar", "SKILL.md")) {
+		t.Error("common/bar was deleted")
+	}
+	if !fileExists(filepath.Join(f.home, ".agents", "skills", "any", "foo", "SKILL.md")) {
+		t.Error("unmanaged any/foo was deleted")
+	}
+	manifest, err := loadManagedManifest(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Paths) != 1 || manifest.Paths[0] != "common/bar" {
+		t.Errorf("manifest = %+v, want only common/bar", manifest)
+	}
+	status := gitRun(t, f.configDir, "status", "--porcelain")
+	if !strings.Contains(status, "skills/common/foo") {
+		t.Errorf("git status = %q, want staged deletion", status)
+	}
+}
+
+func TestExecuteRemovalKeepsSymlinkTarget(t *testing.T) {
+	f := newSkillFixture(t)
+	target := t.TempDir()
+	writeSkillFile(t, filepath.Join(target, "SKILL.md"))
+	link := filepath.Join(f.home, ".agents", "skills", "common", "linked")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := loadManagedManifest(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.Paths = append(manifest.Paths, "common/linked")
+	if err := saveManagedManifest(f.home, manifest); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, f.configDir, "init", "-q")
+
+	plan, err := buildRemovalPlan(f.configDir, f.home, []string{"linked"}, "", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := executeRemoval(f.configDir, f.home, plan, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Errorf("symlink still present: %v", err)
+	}
+	if !fileExists(filepath.Join(target, "SKILL.md")) {
+		t.Error("symlink target was deleted")
+	}
+}
+
+func TestExecuteRemovalGitFailureDoesNotDeleteInstall(t *testing.T) {
+	f := newSkillFixture(t)
+	gitRun(t, f.configDir, "init", "-q")
+	gitRun(t, f.configDir, "config", "user.email", "test@example.com")
+	gitRun(t, f.configDir, "config", "user.name", "Test")
+	gitRun(t, f.configDir, "add", "skills/common/foo/SKILL.md")
+	gitRun(t, f.configDir, "commit", "-qm", "init")
+	if err := os.WriteFile(filepath.Join(f.configDir, "skills", "common", "foo", "SKILL.md"), []byte("changed"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, f.configDir, "add", "skills/common/foo/SKILL.md")
+
+	plan, err := buildRemovalPlan(f.configDir, f.home, []string{"foo"}, "", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := executeRemoval(f.configDir, f.home, plan, false); err == nil {
+		t.Error("executeRemoval succeeded despite staged git changes")
+	}
+	if !fileExists(filepath.Join(f.home, ".agents", "skills", "common", "foo", "SKILL.md")) {
+		t.Error("install was deleted before git failure")
+	}
+}
+
+func TestExecuteRemovalCanCommit(t *testing.T) {
+	f := newSkillFixture(t)
+	gitRun(t, f.configDir, "init", "-q")
+	gitRun(t, f.configDir, "config", "user.email", "test@example.com")
+	gitRun(t, f.configDir, "config", "user.name", "Test")
+	gitRun(t, f.configDir, "add", ".")
+	gitRun(t, f.configDir, "commit", "-qm", "init")
+
+	plan, err := buildRemovalPlan(f.configDir, f.home, []string{"foo"}, "", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := executeRemoval(f.configDir, f.home, plan, true); err != nil {
+		t.Fatal(err)
+	}
+	subject := gitRun(t, f.configDir, "log", "-1", "--pretty=%s")
+	if !strings.Contains(subject, "Remove skills: foo") {
+		t.Errorf("commit subject = %q", subject)
 	}
 }

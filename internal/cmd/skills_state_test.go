@@ -199,6 +199,9 @@ func TestBuildRemovalPlan(t *testing.T) {
 	if len(kept.Install) != 0 || !targetsHave(kept.Config, "common/foo") {
 		t.Errorf("keep-installed plan = %+v, want config only", kept)
 	}
+	if !targetsHave(kept.Unmanaged, "common/foo") {
+		t.Errorf("keep-installed plan = %+v, want kept install reported as unmanaged", kept)
+	}
 	if !containsString(kept.DropManifest, "common/foo") {
 		t.Errorf("keep-installed plan = %+v, want common/foo dropped from manifest", kept)
 	}

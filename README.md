@@ -327,7 +327,7 @@ materialization), and a `verify` command. Adding a machine then means one
 ## Worktrees
 
 Set `worktrees_dir` (or `dev.worktrees_dir`) in `mainframe.yml` to one directory
-per machine, e.g. `~/code/worktrees`. `mf worktree add <repo> <branch>` uses it;
+per machine, e.g. `~~/code/worktrees`. `mf worktree add <repo> <branch>` uses it;
 `mf worktree dir` prints the resolved path. Existing worktrees elsewhere are
 left alone.
 

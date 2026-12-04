@@ -133,7 +133,7 @@ install_one() {
 
 # Main: read packages.conf and install all
 install_packages() {
-  local conf="${1:-/code/mainframe/packages.conf}"
+  local conf="${1:-$HOME/code/mainframe/packages.conf}"
   if [ ! -f "$conf" ]; then
     echo "[debian] No packages.conf found at $conf. Skipping."
     return 0

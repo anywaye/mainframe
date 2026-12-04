@@ -27,4 +27,4 @@ fi
 
 echo "[dev] Dev environment ready."
 echo "[dev] Clone repos with: bash projects/<name>/setup.sh"
-echo "[dev] Start shared infra: cd /code/<project>/identity && ./bin/dev"
+echo "[dev] Start shared infra: cd $HOME/code/<project>/identity && ./bin/dev"

@@ -306,3 +306,27 @@ mf may name a real user home as a disposable path.
 *(This section is intentionally duplicated across the mf, boax, and any READMEs
 so the boundary is visible from whichever repo you are working in. Keep the
 copies in sync.)*
+
+## Machine sync is git-based
+
+`mf sync` pulls the config repo and applies it. It never pushes. Code repos move
+between machines through git itself; mf does not copy them with a second sync
+protocol. Only the framework repo and your config repo are pushed by mf tools.
+
+`mf fleet sync <fleet>` is config-repo-only and is a dry run unless `--apply` is
+given.
+
+## Agents are dependencies
+
+`mf apply` installs and configures the agents enabled in `agents/registry.json`.
+Each entry may declare `install` commands per OS, `apply` commands run from the
+config repo (for example OpenCode's provider and MCP sync scripts, and secret
+materialization), and a `verify` command. Adding a machine then means one
+`mf apply`, not a repeated manual setup.
+
+## Worktrees
+
+Set `worktrees_dir` (or `dev.worktrees_dir`) in `mainframe.yml` to one directory
+per machine, e.g. `~/code/worktrees`. `mf worktree add <repo> <branch>` uses it;
+`mf worktree dir` prints the resolved path. Existing worktrees elsewhere are
+left alone.

@@ -9,27 +9,16 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var syncFrom string
-var syncTo string
-
+// mf sync is deliberately git-based. It pulls the config repo, applies it,
+// and reports local changes. Moving code between machines happens through git
+// in each code repo, not through a second copy protocol.
 var syncCmd = &cobra.Command{
 	Use:   "sync",
-	Short: "Sync configuration between machines",
-	Long:  "Push or pull configuration between the current machine and a remote machine. Uses git for config sync and SSH for remote execution.",
+	Short: "Pull config from git and apply it to this machine",
+	Long:  "Git-based config sync: pull the config repo, apply it, and report local changes. This command never pushes. Code repos move between machines through git on their own.",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if syncFrom != "" && syncTo != "" {
-			fmt.Printf("Syncing from %s to %s...\n", syncFrom, syncTo)
-			// Push config to remote machine
-			fmt.Println("  Pushing config repo to remote...")
-			fmt.Println("  Running mf apply on remote...")
-			fmt.Println("  (Remote sync requires SSH access)")
-			return nil
-		}
-
-		// Default: sync current machine with config repo
 		fmt.Println("=== Syncing current machine with config repo ===")
 
-		// Pull latest config
 		configDir := "."
 		if _, err := os.Stat("mainframe.yml"); err != nil {
 			if dir := os.Getenv("MAINFRAME_DIR"); dir != "" {
@@ -53,7 +42,6 @@ var syncCmd = &cobra.Command{
 		os.Chdir(configDir)
 		defer os.Chdir(origDir)
 
-		// Git pull
 		fmt.Println("\n[1/3] Pulling latest config...")
 		gitCmd := exec.Command("git", "pull", "--rebase")
 		gitCmd.Stdout = os.Stdout
@@ -62,17 +50,14 @@ var syncCmd = &cobra.Command{
 			fmt.Println("  Warning: git pull failed (may be offline or no remote)")
 		}
 
-		// Apply
 		fmt.Println("\n[2/3] Applying config...")
 		fmt.Println("  Run 'mf apply' to apply the updated config.")
 
-		// Push (if there are local changes)
 		fmt.Println("\n[3/3] Checking for local changes...")
 		statusCmd := exec.Command("git", "status", "--porcelain")
 		statusOut, _ := statusCmd.Output()
 		if len(statusOut) > 0 {
-			fmt.Println("  Local changes detected. Commit and push with:")
-			fmt.Println("    git add -A && git commit -m 'update config' && git push")
+			fmt.Println("  Local changes detected. Commit and push them when ready.")
 		} else {
 			fmt.Println("  No local changes.")
 		}
@@ -83,7 +68,5 @@ var syncCmd = &cobra.Command{
 }
 
 func init() {
-	syncCmd.Flags().StringVar(&syncFrom, "from", "", "Source machine name")
-	syncCmd.Flags().StringVar(&syncTo, "to", "", "Target machine name")
 	rootCmd.AddCommand(syncCmd)
 }

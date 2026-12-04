@@ -14,12 +14,12 @@ import (
 
 // FleetMachine represents a single machine in a fleet.
 type FleetMachine struct {
-	Name       string         `yaml:"name"`
-	Host       string         `yaml:"host"`    // "local" or "user@host"
-	OS         string         `yaml:"os"`      // macos, ubuntu-24.04, debian-12, etc.
-	Mode       string         `yaml:"mode"`    // dev or prod
-	SSHKey     string         `yaml:"ssh_key"` // Infisical secret name for SSH key
-	Sandboxes  *SandboxConfig `yaml:"sandboxes"` // override fleet-level setting
+	Name      string         `yaml:"name"`
+	Host      string         `yaml:"host"`      // "local" or "user@host"
+	OS        string         `yaml:"os"`        // macos, ubuntu-24.04, debian-12, etc.
+	Mode      string         `yaml:"mode"`      // dev or prod
+	SSHKey    string         `yaml:"ssh_key"`   // Infisical secret name for SSH key
+	Sandboxes *SandboxConfig `yaml:"sandboxes"` // override fleet-level setting
 }
 
 // FleetConfig represents a fleet definition.
@@ -38,6 +38,7 @@ type FleetConfig struct {
 
 var fleetBoax bool
 var fleetMachineName string
+var fleetSyncApply bool
 var fleetMachineHost string
 var fleetMachineOS string
 
@@ -438,6 +439,11 @@ var fleetSyncCmd = &cobra.Command{
 
 		fmt.Printf("=== Syncing fleet %q ===\n\n", fleetName)
 
+		if !fleetSyncApply {
+			fmt.Println("Dry run: use --apply to commit and push config repo changes.")
+			return nil
+		}
+
 		// Step 1: Check for local changes and push them
 		fmt.Println("[1/3] Checking for local changes...")
 		statusCmd := exec.Command("git", "status", "--porcelain")
@@ -589,6 +595,7 @@ func init() {
 	rootCmd.AddCommand(fleetCmd)
 
 	fleetCreateCmd.Flags().BoolVar(&fleetBoax, "sandboxes", false, "Enable sandbox backend registration (boax)")
+	fleetSyncCmd.Flags().BoolVar(&fleetSyncApply, "apply", false, "Commit and push config repo changes (default is dry-run)")
 	fleetAddCmd.Flags().StringVar(&fleetMachineHost, "host", "", "Machine host (user@host or 'local')")
 	fleetAddCmd.Flags().StringVar(&fleetMachineOS, "os", "", "Machine OS (macos, ubuntu-24.04, debian-12, etc.)")
 }

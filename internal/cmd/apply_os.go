@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -49,61 +50,112 @@ func applyMacOSDefaults(dryRun bool, osFamily string) {
 	}
 }
 
-// applyAgentConfigs syncs agent configurations.
+type agentRegistry struct {
+	Agents map[string]struct {
+		Config      string            `json:"config"`
+		Binary      string            `json:"binary"`
+		Enabled     bool              `json:"enabled"`
+		Install     map[string]string `json:"install"`
+		Apply       []string          `json:"apply"`
+		Verify      string            `json:"verify"`
+		Description string            `json:"description"`
+	} `json:"agents"`
+}
+
+func runAgentShell(label, command, dir string) error {
+	cmd := exec.Command("sh", "-c", command)
+	cmd.Dir = dir
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	fmt.Printf("    %s\n", label)
+	return cmd.Run()
+}
+
+// applyAgentConfigs installs and configures declared agents, treating them as
+// dependencies. Registry entries may declare install, apply and verify commands;
+// entries without apply/verify keep the old config_sync reporting behaviour.
 func applyAgentConfigs(dryRun bool) {
 	fmt.Println("\n[14/18] Syncing agent configs...")
-	if _, err := os.Stat("agents/registry.json"); err != nil {
+	data, err := os.ReadFile("agents/registry.json")
+	if err != nil {
 		fmt.Println("  No agents/registry.json found. Skipping.")
 		return
 	}
-	if dryRun {
-		fmt.Println("  [dry-run] Would sync agent configs")
+	var registry agentRegistry
+	if err := json.Unmarshal(data, &registry); err != nil {
+		fmt.Printf("  Invalid agents/registry.json: %v\n", err)
 		return
 	}
-	runShellStep("sync agents", `
-		if command -v jq &>/dev/null; then
-			enabled=$(jq -r '.agents | to_entries[] | select(.value.enabled == true) | .key' agents/registry.json 2>/dev/null)
-			for agent in $enabled; do
-				echo "  Syncing agent: $agent"
-				config=$(jq -r ".agents.$agent.config" agents/registry.json 2>/dev/null)
-				if [ -f "$config" ]; then
-					# Run install command if agent binary not found
-					agent_bin="$agent"
-					case "$agent" in
-						zcode) agent_bin="zcode" ;;
-						opencode) agent_bin="opencode" ;;
-						claude) agent_bin="claude" ;;
-					esac
-					if ! command -v "$agent_bin" &>/dev/null; then
-						echo "    $agent not installed. Running install..."
-						os_family=$(uname -s | tr '[:upper:]' '[:lower:]')
-						if [ "$os_family" = "darwin" ]; then
-							install_cmd=$(jq -r ".agents.$agent.install.macos" "$config" 2>/dev/null)
-						else
-							install_cmd=$(jq -r ".agents.$agent.install.linux" "$config" 2>/dev/null)
-						fi
-						if [ -n "$install_cmd" ] && [ "$install_cmd" != "null" ]; then
-							eval "$install_cmd" 2>&1 | tail -3
-						fi
-					else
-						echo "    $agent: already installed"
-					fi
-					# Sync config files
-					for key in mcp settings skills agents_md; do
-						src=$(jq -r ".config_sync.$key" "$config" 2>/dev/null)
-						if [ -n "$src" ] && [ "$src" != "null" ]; then
-							echo "    Syncing $key: $src"
-						fi
-					done
-				fi
-			done
-		else
-			echo "  jq not found. Skipping agent sync."
-		fi
-		echo "  Agent sync complete"
-	`)
-}
+	osFamily := "linux"
+	if out, _ := exec.Command("uname").Output(); string(out) == "Darwin\n" {
+		osFamily = "darwin"
+	}
+	configDir, _ := os.Getwd()
 
+	for name, agent := range registry.Agents {
+		if !agent.Enabled {
+			continue
+		}
+		binary := agent.Binary
+		if binary == "" {
+			binary = name
+		}
+		fmt.Printf("  Agent: %s\n", name)
+		if _, err := exec.LookPath(binary); err != nil {
+			command := agent.Install[osFamily]
+			if command == "" {
+				command = agent.Install["default"]
+			}
+			if command == "" {
+				fmt.Printf("    %s not installed; no install command for %s\n", binary, osFamily)
+				continue
+			}
+			if dryRun {
+				fmt.Printf("    [dry-run] install: %s\n", command)
+				continue
+			}
+			if err := runAgentShell("Installing "+binary, command, configDir); err != nil {
+				fmt.Printf("    install failed: %v\n", err)
+				continue
+			}
+		} else {
+			fmt.Printf("    %s: installed\n", binary)
+		}
+		if len(agent.Apply) == 0 && agent.Verify == "" {
+			if agent.Config != "" {
+				if cfg, err := os.ReadFile(agent.Config); err == nil {
+					var m map[string]interface{}
+					if json.Unmarshal(cfg, &m) == nil {
+						if syncMap, ok := m["config_sync"].(map[string]interface{}); ok {
+							for key := range syncMap {
+								fmt.Printf("    config_sync: %s\n", key)
+							}
+						}
+					}
+				}
+			}
+			continue
+		}
+		for _, command := range agent.Apply {
+			if dryRun {
+				fmt.Printf("    [dry-run] apply: %s\n", command)
+				continue
+			}
+			if err := runAgentShell("Applying "+name, command, configDir); err != nil {
+				fmt.Printf("    apply failed: %v\n", err)
+			}
+		}
+		if agent.Verify != "" {
+			if dryRun {
+				fmt.Printf("    [dry-run] verify: %s\n", agent.Verify)
+				continue
+			}
+			if err := runAgentShell("Verifying "+name, agent.Verify, configDir); err != nil {
+				fmt.Printf("    verify failed: %v\n", err)
+			}
+		}
+	}
+}
 
 // applyTailscale checks Tailscale connectivity and re-authenticates if needed.
 func applyTailscale(dryRun bool) {

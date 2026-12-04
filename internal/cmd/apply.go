@@ -62,6 +62,8 @@ func allSteps() []stepFunc {
 			applyMacOSDefaults(dry, fam)
 		}},
 		{"agents", "Sync agent configurations", applyAgentConfigs},
+		{"refs", "Sync third-party shallow refs", applyRefs},
+		{"worktrees", "Sync configured worktrees", applyWorktrees},
 		{"chats", "Sync agent chat sessions", applyChatsConfig},
 	}
 }

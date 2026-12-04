@@ -48,6 +48,7 @@ func allSteps() []stepFunc {
 		{"ssh", "Sync SSH configuration", applySSHConfig},
 		{"secrets", "Unlock secrets vault and store session", applySecrets},
 		{"ssh-keys", "Fetch SSH keys from password manager", applySSHKeys},
+		{"auth", "Configure git, SSH and GitHub CLI authentication", applyAuth},
 		{"gpg-keys", "Fetch GPG keys from password manager", applyGPGKeys},
 		{"mcp", "Sync MCP configuration", applyMCPConfig},
 		{"skills", "Sync AI agent skills", applySkills},

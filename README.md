@@ -330,3 +330,11 @@ Set `worktrees_dir` (or `dev.worktrees_dir`) in `mainframe.yml` to one directory
 per machine, e.g. `~/code/worktrees`. `mf worktree add <repo> <branch>` uses it;
 `mf worktree dir` prints the resolved path. Existing worktrees elsewhere are
 left alone.
+
+## Authentication
+
+`mf apply` can set up git, SSH and GitHub CLI from the `auth:` section of
+`mainframe.yml`: a SSH key secret name, hosts for `known_hosts`, git identity,
+and an optional GitHub token secret for `gh auth`. Values come from `mf secrets`
+and Infisical; only names are committed. A new fleet member then gets the same
+authentication setup as every other machine from one apply.

@@ -140,6 +140,16 @@ func applyWorktrees(dryRun bool) {
 			fmt.Printf("  %s/%s: %v\n", wt.Repo, wt.Name, err)
 			continue
 		}
+		// A fresh clone may not have the worktree branch fetched yet.
+		remoteRef := exec.Command("git", "-C", canonical, "show-ref", "--verify", "--quiet", "refs/remotes/origin/"+wt.Branch)
+		if remoteRef.Run() != nil {
+			fetch := exec.Command("git", "-C", canonical, "fetch", "-q", "origin", wt.Branch)
+			fetch.Stderr = os.Stderr
+			if err := fetch.Run(); err != nil {
+				fmt.Printf("  %s/%s: fetch %s failed: %v\n", wt.Repo, wt.Name, wt.Branch, err)
+				continue
+			}
+		}
 		check := exec.Command("git", "-C", canonical, "show-ref", "--verify", "--quiet", "refs/heads/"+wt.Branch)
 		gitArgs := []string{"-C", canonical, "worktree", "add", target}
 		localBranch := check.Run() == nil

@@ -63,7 +63,7 @@ var worktreeAddCmd = &cobra.Command{
 		}
 		branch := args[1]
 		dir := configuredWorktreesDir()
-		target := filepath.Join(dir, filepath.Base(repo)+"-"+branch)
+		target := filepath.Join(dir, filepath.Base(repo), branch)
 		if _, err := os.Stat(target); err == nil {
 			return fmt.Errorf("worktree already exists: %s", target)
 		}

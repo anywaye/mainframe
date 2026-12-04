@@ -1,6 +1,12 @@
-## [0.21.6] - 2026-11-27
+## [0.21.6] - 2026-12-04
 
 ### Added
+- `mf skills` command group to manage agent skills
+  - `list` shows configured, managed, local-only and stale skills
+  - `add <path>` copies a skill into the config repo and stages it
+  - `remove <name...>` shows an exact plan, removes config and managed installs, and protects unmanaged skills
+  - `sync` copies skills from config and prunes stale managed skills
+  - Managed-skill manifest keeps installs in sync across machines; `mf apply` and `mf diff` report drift
 - Local-first secrets: age-encrypted, peer-synced, standalone (no hub)
   - `mf secrets init` — generate age keypair for this machine
   - `mf secrets set/get/list/delete` — operate on local encrypted store

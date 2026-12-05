@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -25,6 +26,7 @@ func init() {
 	mcpCmd.AddCommand(mcpInstallCmd())
 	mcpCmd.AddCommand(mcpTestCmd())
 	mcpCmd.AddCommand(mcpApplyCmd())
+	mcpCmd.AddCommand(mcpEnabledCmd())
 	rootCmd.AddCommand(mcpCmd)
 }
 
@@ -380,6 +382,14 @@ func mcpApplyCmd() *cobra.Command {
 				return err
 			}
 			servers := reg["servers"].(map[string]interface{})
+			allowed, err := enabledMCPServers(resolveConfigDir())
+			if err != nil {
+				return err
+			}
+			allowedSet := map[string]bool{}
+			for _, name := range allowed {
+				allowedSet[name] = true
+			}
 
 			type serverDef struct {
 				Name    string            `json:"-"`
@@ -394,7 +404,7 @@ func mcpApplyCmd() *cobra.Command {
 			for name, info := range servers {
 				infoMap := info.(map[string]interface{})
 				enabled, _ := infoMap["enabled"].(bool)
-				if !enabled {
+				if !enabled || !allowedSet[name] {
 					continue
 				}
 				configPath := infoMap["config"].(string)
@@ -488,7 +498,7 @@ func mcpApplyCmd() *cobra.Command {
 							}
 							if len(d.Env) > 0 {
 								lines = append(lines, "")
-								lines = append(lines, "[mcp_servers." + d.Name + ".env]")
+								lines = append(lines, "[mcp_servers."+d.Name+".env]")
 								for k, v := range d.Env {
 									lines = append(lines, fmt.Sprintf("%s = \"%s\"", k, v))
 								}
@@ -509,4 +519,55 @@ func mcpApplyCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&agent, "agent", "auto", "Target agents: zcode, claude, codex (comma-separated, or auto to detect installed)")
 	return cmd
+}
+
+// enabledMCPServers is the single source of truth for which registry servers
+// apply to this machine. Fleet overrides the global registry defaults.
+func enabledMCPServers(configDir string) ([]string, error) {
+	machine, _, err := currentFleetMachine(configDir)
+	if err != nil {
+		return nil, err
+	}
+	// Registry paths are relative to the config repo.
+	originalDir, _ := os.Getwd()
+	if err := os.Chdir(configDir); err != nil {
+		return nil, err
+	}
+	defer os.Chdir(originalDir)
+	reg, err := loadRegistry()
+	if err != nil {
+		return nil, err
+	}
+	if len(machine.MCP.Enabled) > 0 {
+		out := append([]string(nil), machine.MCP.Enabled...)
+		sort.Strings(out)
+		return out, nil
+	}
+	blocked := map[string]bool{}
+	for _, name := range machine.MCP.Disabled {
+		blocked[name] = true
+	}
+	var out []string
+	for name, info := range reg["servers"].(map[string]interface{}) {
+		enabled, _ := info.(map[string]interface{})["enabled"].(bool)
+		if enabled && !blocked[name] {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func mcpEnabledCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "enabled",
+		Short: "Print MCP servers enabled on this machine as JSON",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			names, err := enabledMCPServers(resolveConfigDir())
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(names)
+		},
+	}
 }

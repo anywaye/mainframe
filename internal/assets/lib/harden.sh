@@ -416,7 +416,10 @@ if should_run "fail2ban" && [ "$HARDEN_FAIL2BAN" = "true" ]; then
   if [ -f "$ASSETS_DIR/fail2ban/mainframe.local" ]; then
     sed -e "s/<ssh-port>/$SSH_PORT/g" -e "s/<admin-ip>/$ADMIN_IP/g" "$ASSETS_DIR/fail2ban/mainframe.local" > /etc/fail2ban/jail.d/mainframe.local
   fi
-  systemctl enable --now fail2ban 2>&1 | tail -1 || true
+  systemctl enable fail2ban 2>&1 | tail -1 || true
+  # enable --now is a no-op for an already-running jail; restart so the new
+  # ignoreip/admin IP and recidive settings take effect.
+  systemctl restart fail2ban 2>&1 | tail -1 || true
   echo "[harden] fail2ban installed (port=$SSH_PORT, admin=$ADMIN_IP)"
 fi
 

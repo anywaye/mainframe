@@ -1,3 +1,10 @@
+## [0.21.12] - 2026-12-05
+
+### Fixed
+- fail2ban hardening now restarts the service after writing its jail. `enable --now` does
+  not reload an already-running fail2ban, so the admin IP and Tailscale `ignoreip` range
+  previously stayed inactive until a manual restart.
+
 ## [0.21.11] - 2026-12-05
 
 ### Fixed

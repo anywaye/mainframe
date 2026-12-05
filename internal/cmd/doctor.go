@@ -86,7 +86,12 @@ var doctorCmd = &cobra.Command{
 		_, k3sServer := os.Stat("/etc/systemd/system/k3s.service")
 		_, k3sAgent := os.Stat("/etc/systemd/system/k3s-agent.service")
 		hasK3s := k3sServer == nil || k3sAgent == nil
-		if k3sServer == nil && k3sAgent == nil {
+		agentEnabled := false
+		if k3sAgent == nil {
+			enabledOut, _ := exec.Command("systemctl", "is-enabled", "k3s-agent").Output()
+			agentEnabled = strings.HasPrefix(strings.TrimSpace(string(enabledOut)), "enabled")
+		}
+		if k3sServer == nil && agentEnabled {
 			fixable("single k3s service per host", false, "systemctl disable --now k3s-agent", func() error {
 				return exec.Command("sudo", "systemctl", "disable", "--now", "k3s-agent").Run()
 			})

@@ -1,3 +1,9 @@
+## [0.21.14] - 2026-12-05
+
+### Fixed
+- `mf doctor` only treats `k3s-agent.service` as a duplicate when it is still enabled.
+  A disabled leftover unit from a server conversion no longer fails the check.
+
 ## [0.21.13] - 2026-12-05
 
 ### Fixed

@@ -1,3 +1,10 @@
+## [0.21.16] - 2026-12-05
+
+### Fixed
+- The VXLAN peer reconciliation now runs as a boot unit (`mainframe-k3s-network.service`)
+  with a persistent copy of `k3s-network.sh` in `/usr/local/sbin`. The first fix
+  installed only the FORWARD unit, so FDB entries could still be lost on the next reboot.
+
 ## [0.21.15] - 2026-12-05
 
 ### Fixed

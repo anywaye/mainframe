@@ -1,27 +1,39 @@
 #!/usr/bin/env bash
 # Keep k3s multi-node networking healthy across reboots.
-# Usage: k3s-network.sh [--check|--forward-only]
+# Usage: k3s-network.sh [--check|--forward-only|--fdb-only]
 set -uo pipefail
 
 MODE="fix"
 case "${1:-}" in
   --check) MODE="check" ;;
   --forward-only) MODE="forward" ;;
+  --fdb-only) MODE="fdb" ;;
   "") ;;
   *) echo "[k3s-net] unknown argument: $1" >&2; exit 2 ;;
 esac
 
+FORWARD_UNIT=/etc/systemd/system/mainframe-forward.service
+NETWORK_UNIT=/etc/systemd/system/mainframe-k3s-network.service
+FORWARD_BIN=/usr/local/sbin/mainframe-forward
+NETWORK_BIN=/usr/local/sbin/mainframe-k3s-network
+
 log() { echo "[k3s-net] $*"; }
 
-install_forward() {
-  cat > /usr/local/sbin/mainframe-forward <<'EOF'
+install_units() {
+  cat > "$FORWARD_BIN" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 iptables -P FORWARD ACCEPT
 ip6tables -P FORWARD ACCEPT 2>/dev/null || true
 EOF
-  chmod 755 /usr/local/sbin/mainframe-forward
-  cat > /etc/systemd/system/mainframe-forward.service <<'EOF'
+  chmod 755 "$FORWARD_BIN"
+
+  # Keep a persistent copy: /tmp/mainframe-assets may be gone after a reboot.
+  if [ "$(readlink -f "$0")" != "$NETWORK_BIN" ]; then
+    install -m 755 "$0" "$NETWORK_BIN"
+  fi
+
+  cat > "$FORWARD_UNIT" <<'EOF'
 [Unit]
 Description=Mainframe: allow forwarded traffic for k3s/flannel
 After=ufw.service docker.service k3s.service k3s-agent.service network-online.target
@@ -35,15 +47,37 @@ RemainAfterExit=yes
 [Install]
 WantedBy=multi-user.target
 EOF
+
+  cat > "$NETWORK_UNIT" <<'EOF'
+[Unit]
+Description=Mainframe: reconcile k3s VXLAN peer routes
+After=k3s.service k3s-agent.service mainframe-forward.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mainframe-k3s-network --fdb-only
+RemainAfterExit=yes
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
   systemctl daemon-reload 2>/dev/null || true
-  systemctl enable mainframe-forward.service >/dev/null 2>&1 || true
+  systemctl enable mainframe-forward.service mainframe-k3s-network.service >/dev/null 2>&1 || true
   systemctl restart mainframe-forward.service >/dev/null 2>&1 || true
 }
 
-check_forward() {
+check_state() {
   local rc=0
   if ! systemctl is-enabled --quiet mainframe-forward.service 2>/dev/null; then
     log "mainframe-forward.service is not enabled"
+    rc=1
+  fi
+  if ! systemctl is-enabled --quiet mainframe-k3s-network.service 2>/dev/null; then
+    log "mainframe-k3s-network.service is not enabled"
     rc=1
   fi
   if ! iptables -L FORWARD -n 2>/dev/null | head -1 | grep -q "policy ACCEPT"; then
@@ -96,19 +130,23 @@ ensure_fdb() {
   return "$missing"
 }
 
-if [ "$MODE" = "forward" ]; then
-  install_forward
-  log "forwarding policy installed"
-  exit 0
-fi
-
 if [ "$MODE" = "check" ]; then
   rc=0
-  check_forward || rc=1
+  check_state || rc=1
   ensure_fdb || rc=1
   exit "$rc"
 fi
 
-install_forward
+if [ "$MODE" = "fdb" ]; then
+  ensure_fdb
+  exit 0
+fi
+
+install_units
+if [ "$MODE" = "forward" ]; then
+  log "forwarding policy installed"
+  exit 0
+fi
+
 ensure_fdb
 log "k3s networking reconciled"

@@ -80,6 +80,20 @@ var doctorCmd = &cobra.Command{
 		ufwActive := strings.Contains(string(ufwOut), "active")
 		check("Firewall active", ufwActive, "mf provision --mode dev")
 
+		// --- k3s topology ---
+		// The server also runs an embedded agent. A separate k3s-agent unit on
+		// the same host fights it for 127.0.0.1:6444 and crash-loops the server.
+		_, k3sServer := os.Stat("/etc/systemd/system/k3s.service")
+		_, k3sAgent := os.Stat("/etc/systemd/system/k3s-agent.service")
+		hasK3s := k3sServer == nil || k3sAgent == nil
+		if k3sServer == nil && k3sAgent == nil {
+			fixable("single k3s service per host", false, "systemctl disable --now k3s-agent", func() error {
+				return exec.Command("sudo", "systemctl", "disable", "--now", "k3s-agent").Run()
+			})
+		} else {
+			check("single k3s service per host", true, "")
+		}
+
 		// --- Tools & dirs (dev boxes only; prod/k3s nodes don't need these) ---
 		if _, err := os.Stat("/code"); err == nil {
 			for _, t := range []string{"docker", "go", "node", "gh", "helm"} {
@@ -155,6 +169,20 @@ var doctorCmd = &cobra.Command{
 				exec.Command("sudo", "ufw", "reload").Run()
 				return nil
 			})
+
+		// The API, etcd peers and kubelet are unreachable if ufw is active
+		// without the cluster profile. Do not auto-open them here: that would
+		// expose etcd to the world. Point at the hardened profile instead.
+		if hasK3s && ufwActive {
+			missing := []string{}
+			for _, port := range []string{"6443/tcp", "2380/tcp", "10250/tcp"} {
+				if !strings.Contains(string(ufwFull), port) {
+					missing = append(missing, port)
+				}
+			}
+			check("k3s cluster ports allowed in ufw", len(missing) == 0,
+				"run 'mf harden firewall' (k3s profile); missing: "+strings.Join(missing, ", "))
+		}
 
 		// --- Summary ---
 		fmt.Println()

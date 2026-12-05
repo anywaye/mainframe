@@ -1,3 +1,19 @@
+## [0.21.13] - 2026-12-05
+
+### Fixed
+- `mf harden firewall` now detects k3s and applies a `k3s` firewall profile instead of
+  `tailscale-only`. The old profile dropped 6443, 2380 and 8472 and took the cluster
+  down on app-mf and data-mf.
+- `firewall.sh` no longer treats an inactive ufw with stale rules as an "existing"
+  firewall; it applies the requested profile and enables protection.
+- The k3s profile keeps SSH over Tailscale and public break-glass, public 80/443, and
+  peer-restricted 6443, 2380, 10250, plus 8472/udp for flannel.
+- Tailscale DNS is disabled by default and `/etc/resolv.conf` is repaired when it
+  points at `100.100.100.100` without a working tailnet resolver.
+- `mf recover` no longer writes invalid `AuthenticationMethods any`, and it disables a
+  duplicate `k3s-agent.service` that would fight the k3s server for 127.0.0.1:6444.
+- `mf doctor` now checks for duplicate k3s units and missing cluster firewall ports.
+
 ## [0.21.12] - 2026-12-05
 
 ### Fixed

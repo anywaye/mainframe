@@ -10,7 +10,7 @@ HARDEN_LOG="/var/log/mainframe-harden.log"
 exec > >(tee -a "$HARDEN_LOG") 2>&1
 echo "=== Hardening started at $(date) ==="
 echo "Sections: ${HARDEN_SECTIONS:-all}"
-: individual steps can fail without aborting
+# individual steps can fail without aborting
 HARDEN_ERRORS=0
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -323,8 +323,16 @@ echo ""
 fi
 
 if should_run "firewall"; then
-  echo "[harden] Applying firewall (prod, tailscale-only)..."
-  bash "$SCRIPT_DIR/firewall.sh" prod tailscale-only
+  HARDEN_FIREWALL_MODE="${HARDEN_FIREWALL_MODE:-}"
+  if [ -z "$HARDEN_FIREWALL_MODE" ]; then
+    if command -v k3s >/dev/null 2>&1 || systemctl list-unit-files 2>/dev/null | grep -qE '^k3s(-agent)?\.service'; then
+      HARDEN_FIREWALL_MODE="k3s"
+    else
+      HARDEN_FIREWALL_MODE="tailscale-only"
+    fi
+  fi
+  echo "[harden] Applying firewall (prod, $HARDEN_FIREWALL_MODE)..."
+  bash "$SCRIPT_DIR/firewall.sh" prod "$HARDEN_FIREWALL_MODE"
 fi
 
 # 2. Sysctl (sane defaults)
@@ -464,7 +472,7 @@ After=tailscaled.service
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash -c 'AUTHKEY="${TAILSCALE_AUTHKEY:-}"; [ -z "$AUTHKEY" ] && [ -f /var/lib/mainframe/tailscale-authkey ] && AUTHKEY=$(cat /var/lib/mainframe/tailscale-authkey); systemctl is-active --quiet tailscaled || systemctl restart tailscaled; tailscale status >/dev/null 2>&1 || tailscale up --authkey="$AUTHKEY" 2>/dev/null || true'
+ExecStart=/bin/bash -c 'AUTHKEY="${TAILSCALE_AUTHKEY:-}"; [ -z "$AUTHKEY" ] && [ -f /var/lib/mainframe/tailscale-authkey ] && AUTHKEY=$(cat /var/lib/mainframe/tailscale-authkey); systemctl is-active --quiet tailscaled || systemctl restart tailscaled; tailscale set --accept-dns=false 2>/dev/null || true; tailscale status >/dev/null 2>&1 || tailscale up --authkey="$AUTHKEY" --accept-dns=false 2>/dev/null || true; grep -q 100.100.100.100 /etc/resolv.conf 2>/dev/null && ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf || true'
 SVC
   cat > /etc/systemd/system/mainframe-tailscale-watchdog.timer << 'TIMER'
 [Unit]
@@ -523,6 +531,3 @@ fi
 fi
 
 echo "[harden] Done. Review audit output above."
-__zcode_status=$?
-if [ "$__zcode_status" -eq 0 ]; then pwd -P > '/var/folders/3b/kt90wy3d66lftws_dwtxxglm0000gn/T/zcode-b7de6963-4152-43df-8298-2837f660fd82-cwd'; fi
-exit "$__zcode_status"

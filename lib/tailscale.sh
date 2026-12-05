@@ -4,6 +4,19 @@ set -euo pipefail
 
 TAILSCALE_AUTHKEY="${TAILSCALE_AUTHKEY:-}"
 
+# Tailscale DNS with no global resolver configured points resolv.conf at
+# 100.100.100.100 and then fails to resolve public names. Keep systemd-resolved
+# authoritative on the host and use direct/Tailscale IPs for connectivity.
+fix_resolv() {
+  grep -q 100.100.100.100 /etc/resolv.conf 2>/dev/null || return 0
+  if [ -e /run/systemd/resolve/stub-resolv.conf ]; then
+    ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+  else
+    printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf
+  fi
+  echo "[tailscale] Fixed /etc/resolv.conf (Tailscale DNS disabled)"
+}
+
 if [ -z "$TAILSCALE_AUTHKEY" ]; then
   echo "ERROR: TAILSCALE_AUTHKEY is not set." >&2
   exit 1
@@ -16,7 +29,9 @@ fi
 # Explicitly disable Tailscale SSH (use OpenSSH directly over Tailscale network)
 # Tailscale SSH intercepts port 22 and creates a single point of failure
 tailscale set --ssh=false 2>/dev/null || true
+tailscale set --accept-dns=false 2>/dev/null || true
 echo "[tailscale] Tailscale SSH disabled (using OpenSSH directly)"
+echo "[tailscale] Tailscale DNS disabled (host resolver stays authoritative)"
 
 # Wait for tailscaled to be ready
 for i in $(seq 1 10); do
@@ -28,13 +43,14 @@ done
 
 # Retry tailscale up
 for i in $(seq 1 3); do
-  if tailscale up --authkey="$TAILSCALE_AUTHKEY" --ssh=false --reset 2>&1; then
+  if tailscale up --authkey="$TAILSCALE_AUTHKEY" --ssh=false --accept-dns=false --reset 2>&1; then
     break
   fi
   echo "[tailscale] Retry $i/3..."
   sleep 2
 done
 
+fix_resolv
 echo "Tailscale: connected"
 echo "  Tailscale IP: $(tailscale ip -4 2>/dev/null || echo 'check tailscale status')"
 
@@ -81,11 +97,20 @@ fi
 if ! tailscale status >/dev/null 2>&1; then
   logger -t tailscale-watchdog "Tailscale not connected, re-authenticating..."
   if [ -n "$AUTHKEY" ]; then
-    tailscale up --authkey="$AUTHKEY" --ssh=false 2>/dev/null || true
+    tailscale up --authkey="$AUTHKEY" --ssh=false --accept-dns=false 2>/dev/null || true
   else
-    tailscale up --ssh=false 2>/dev/null || true
+    tailscale up --ssh=false --accept-dns=false 2>/dev/null || true
   fi
   sleep 5
+fi
+
+# Keep public name resolution working even if Tailscale rewrote resolv.conf.
+if grep -q 100.100.100.100 /etc/resolv.conf 2>/dev/null; then
+  if [ -e /run/systemd/resolve/stub-resolv.conf ]; then
+    ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+  else
+    printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf
+  fi
 fi
 
 # Verify connection
@@ -97,7 +122,8 @@ fi
 EOF
 chmod +x /usr/local/bin/tailscale-watchdog
 # Tailscale keep-alive: prevent connection drops
-tailscale up --snat-subnet-routes=false --accept-routes --ssh=false 2>/dev/null || true
-echo "[tailscale] Keep-alive configured (snat-subnet-routes=false, accept-routes)"
+tailscale up --snat-subnet-routes=false --accept-routes --ssh=false --accept-dns=false 2>/dev/null || true
+fix_resolv
+echo "[tailscale] Keep-alive configured (snat-subnet-routes=false, accept-routes, no DNS override)"
 
 echo "[tailscale] Watchdog script installed (systemd timer runs every 5 min)"

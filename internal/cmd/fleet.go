@@ -2,15 +2,23 @@ package cmd
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/spf13/cobra"
 )
+
+// MCPSelection narrows the registry's enabled servers for one machine.
+type MCPSelection struct {
+	Enabled  []string `yaml:"enabled,omitempty"`
+	Disabled []string `yaml:"disabled,omitempty"`
+}
 
 // FleetMachine represents a single machine in a fleet.
 type FleetMachine struct {
@@ -20,6 +28,7 @@ type FleetMachine struct {
 	Mode      string         `yaml:"mode"`      // dev or prod
 	SSHKey    string         `yaml:"ssh_key"`   // Infisical secret name for SSH key
 	Sandboxes *SandboxConfig `yaml:"sandboxes"` // override fleet-level setting
+	MCP       MCPSelection   `yaml:"mcp,omitempty"`
 }
 
 // FleetConfig represents a fleet definition.
@@ -667,4 +676,81 @@ func probeMachine(m FleetMachine) (string, string) {
 		return "online", "SSH OK"
 	}
 	return "unknown", "unexpected response"
+}
+
+// localAddresses returns every IP assigned to this machine.
+func localAddresses() map[string]bool {
+	locals := map[string]bool{}
+	if ifaces, err := net.Interfaces(); err == nil {
+		for _, iface := range ifaces {
+			addrs, _ := iface.Addrs()
+			for _, addr := range addrs {
+				if ipnet, ok := addr.(*net.IPNet); ok {
+					locals[ipnet.IP.String()] = true
+				}
+			}
+		}
+	}
+	if out, err := exec.Command("hostname", "-I").Output(); err == nil {
+		for _, ip := range strings.Fields(string(out)) {
+			locals[ip] = true
+		}
+	}
+	return locals
+}
+
+func hostFamily(osName string) string {
+	switch {
+	case strings.HasPrefix(osName, "macos"), osName == "darwin":
+		return "darwin"
+	case strings.HasPrefix(osName, "ubuntu"), strings.HasPrefix(osName, "debian"),
+		strings.HasPrefix(osName, "linux"), osName == "linux":
+		return "linux"
+	default:
+		return osName
+	}
+}
+
+// currentFleetMachine resolves this host to a fleet machine using the host
+// field: "local" matches the OS family, remote hosts match when ssh -G
+// resolves them to one of this machine's addresses.
+func currentFleetMachine(configDir string) (FleetMachine, string, error) {
+	files, _ := filepath.Glob(filepath.Join(configDir, "fleet", "*.yml"))
+	locals := localAddresses()
+	family := detectOSFamily("")
+	reHostname := regexp.MustCompile(`(?m)^hostname (\S+)`)
+
+	for _, file := range files {
+		fleetName := strings.TrimSuffix(filepath.Base(file), ".yml")
+		fleet, err := loadFleet(configDir, fleetName)
+		if err != nil {
+			continue
+		}
+		for _, machine := range fleet.Machines {
+			if machine.Host == "local" {
+				if family == hostFamily(machine.OS) {
+					return machine, fleetName, nil
+				}
+				continue
+			}
+			out, err := exec.Command("ssh", "-G", machine.Host).Output()
+			if err != nil {
+				continue
+			}
+			match := reHostname.FindSubmatch(out)
+			if match == nil {
+				continue
+			}
+			ips, err := net.LookupIP(string(match[1]))
+			if err != nil {
+				continue
+			}
+			for _, ip := range ips {
+				if locals[ip.String()] {
+					return machine, fleetName, nil
+				}
+			}
+		}
+	}
+	return FleetMachine{}, "", fmt.Errorf("no fleet machine matches this host")
 }

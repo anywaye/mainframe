@@ -119,28 +119,44 @@ fi
 # This prevents lockout: root SSH is disabled by hardening, so we need
 # a non-root admin user with SSH keys and passwordless sudo.
 ADMIN_USER="${ADMIN_USER:-ubuntu}"
-if id "$ADMIN_USER" &>/dev/null; then
-  echo "[harden] Admin user '$ADMIN_USER' already exists"
-else
+if ! id "$ADMIN_USER" &>/dev/null; then
   echo "[harden] Creating admin user '$ADMIN_USER'..."
   useradd -m -s /bin/bash "$ADMIN_USER" 2>/dev/null || true
-  # Copy root's SSH authorized_keys to admin user
-  if [ -f /root/.ssh/authorized_keys ]; then
-    mkdir -p /home/$ADMIN_USER/.ssh
-    cp /root/.ssh/authorized_keys /home/$ADMIN_USER/.ssh/authorized_keys
-    chown -R $ADMIN_USER:$ADMIN_USER /home/$ADMIN_USER/.ssh
-    chmod 700 /home/$ADMIN_USER/.ssh
-    chmod 600 /home/$ADMIN_USER/.ssh/authorized_keys
-    echo "[harden] Copied SSH keys to $ADMIN_USER"
-  fi
-  # Add to sudo and sshusers groups
-  usermod -aG sudo "$ADMIN_USER" 2>/dev/null || true
-  usermod -aG sshusers "$ADMIN_USER" 2>/dev/null || true
-  # Passwordless sudo
-  echo "$ADMIN_USER ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/$ADMIN_USER
-  chmod 440 /etc/sudoers.d/$ADMIN_USER
-  echo "[harden] Admin user '$ADMIN_USER' created with sudo access"
+else
+  echo "[harden] Admin user '$ADMIN_USER' already exists"
 fi
+
+# Always reconcile admin access. An existing admin may predate mainframe or may
+# have lost its keys during a recovery, so creating the user once is not enough.
+# Prefer mainframe-owned keys (comments ending in @mainframe) to avoid handing the
+# admin cafaye CI or other root-only keys. Fall back to all root keys on a fresh
+# box whose owner key is the only one present.
+mkdir -p /home/$ADMIN_USER/.ssh
+if [ -f /root/.ssh/authorized_keys ]; then
+  admin_keys="$(mktemp)"
+  if grep -q '@mainframe' /root/.ssh/authorized_keys; then
+    grep '@mainframe' /root/.ssh/authorized_keys > "$admin_keys"
+    echo "[harden] Reconciling mainframe-owned SSH keys for $ADMIN_USER"
+  else
+    cp /root/.ssh/authorized_keys "$admin_keys"
+    echo "[harden] No @mainframe keys found; reconciling all root keys for $ADMIN_USER"
+  fi
+  touch /home/$ADMIN_USER/.ssh/authorized_keys
+  while IFS= read -r key; do
+    [ -z "$key" ] && continue
+    grep -qxF "$key" /home/$ADMIN_USER/.ssh/authorized_keys || printf '%s\n' "$key" >> /home/$ADMIN_USER/.ssh/authorized_keys
+  done < "$admin_keys"
+  rm -f "$admin_keys"
+  chown -R $ADMIN_USER:$ADMIN_USER /home/$ADMIN_USER/.ssh
+  chmod 700 /home/$ADMIN_USER/.ssh
+  chmod 600 /home/$ADMIN_USER/.ssh/authorized_keys
+  echo "[harden] Reconciled SSH keys for $ADMIN_USER"
+fi
+usermod -aG sudo "$ADMIN_USER" 2>/dev/null || true
+usermod -aG sshusers "$ADMIN_USER" 2>/dev/null || true
+printf '%s ALL=(ALL) NOPASSWD: ALL\n' "$ADMIN_USER" > /etc/sudoers.d/$ADMIN_USER
+chmod 440 /etc/sudoers.d/$ADMIN_USER
+echo "[harden] Admin user '$ADMIN_USER' has sudo and sshusers access"
 
 # Verify admin user has SSH keys
 ADMIN_HAS_KEYS="false"
@@ -153,12 +169,20 @@ else
   echo "[harden] Set up SSH keys for $ADMIN_USER, then re-run hardening."
 fi
 
+# Prefer the break-glass key so the local verification proves the admin can log in
+# without depending on a private key that happens to be in the invoking user's agent.
+SSH_TEST_KEY="${SSH_TEST_KEY:-/root/.ssh/breakglass}"
+
 # Helper: test SSH access for a user (returns 0 if successful)
 test_ssh_access() {
   local user="$1"
   local host="${2:-127.0.0.1}"
   local timeout="${3:-5}"
-  ssh -o BatchMode=yes -o ConnectTimeout="$timeout" -o StrictHostKeyChecking=no       -o UserKnownHostsFile=/dev/null "$user@$host" "echo SSH_OK" 2>/dev/null | grep -q "SSH_OK"
+  local keyopt=""
+  if [ -n "${SSH_TEST_KEY:-}" ] && [ -f "$SSH_TEST_KEY" ]; then
+    keyopt="-i $SSH_TEST_KEY"
+  fi
+  ssh $keyopt -o BatchMode=yes -o ConnectTimeout="$timeout" -o StrictHostKeyChecking=no       -o UserKnownHostsFile=/dev/null "$user@$host" "echo SSH_OK" 2>/dev/null | grep -q "SSH_OK"
 }
 
 # Layer 1: Verify current SSH access works (baseline)

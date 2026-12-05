@@ -1,3 +1,18 @@
+## [0.21.7] - 2026-12-05
+
+### Fixed
+- `mf harden ssh` now repairs an existing admin user instead of only configuring one it creates.
+  - Reconciles mainframe-owned SSH keys (comments ending in `@mainframe`) into the admin
+    user's `authorized_keys`, falling back to all root keys when no mainframe-owned key exists.
+  - Ensures the admin user remains in `sudo` and `sshusers` and keeps passwordless sudo.
+- SSH verification can use `SSH_TEST_KEY` (defaulting to `/root/.ssh/breakglass`) so a
+  recovery break-glass key can prove admin access before root login is disabled.
+
+### Why
+A recovered VPS can have an existing admin user whose key or group membership was lost.
+The previous code skipped that user entirely and then skipped SSH hardening, leaving root
+password login enabled. This release makes the admin access repair idempotent.
+
 ## [0.21.6] - 2026-12-04
 
 ### Added

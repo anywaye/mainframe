@@ -3,8 +3,8 @@ package cmd
 import (
 	"fmt"
 	"os"
-	"strings"
 	"os/exec"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -30,7 +30,9 @@ Use this when you are locked out and have console/VNC access.`,
 		fmt.Println("[1/5] Re-enabling password authentication...")
 		// Remove mainframe hardening config (it overrides recovery due to sort order)
 		os.Remove("/etc/ssh/sshd_config.d/00-mainframe.conf")
-		os.WriteFile("/etc/ssh/sshd_config.d/00-recovery.conf", []byte("PasswordAuthentication yes\nPermitRootLogin yes\nAuthenticationMethods any\n"), 0644)
+		// Do not write AuthenticationMethods any: it is not a valid method list and
+		// makes sshd fail its config test on some OpenSSH versions.
+		os.WriteFile("/etc/ssh/sshd_config.d/00-recovery.conf", []byte("PasswordAuthentication yes\nPermitRootLogin yes\n"), 0644)
 		exec.Command("sshd", "-t").Run()
 		exec.Command("systemctl", "reload", "ssh").Run()
 		fmt.Println("  Done")
@@ -38,6 +40,17 @@ Use this when you are locked out and have console/VNC access.`,
 		// Disable firewall
 		fmt.Println("[2/5] Disabling firewall...")
 		exec.Command("ufw", "disable").Run()
+		fmt.Println("  Done")
+
+		// A recovered box can have both the k3s server and agent units enabled.
+		// Both bind 127.0.0.1:6444; whichever loses crash-loops.
+		fmt.Println("[2/5] Checking k3s services...")
+		if _, err := os.Stat("/etc/systemd/system/k3s.service"); err == nil {
+			if _, err := os.Stat("/etc/systemd/system/k3s-agent.service"); err == nil {
+				exec.Command("systemctl", "disable", "--now", "k3s-agent").Run()
+				fmt.Println("  Disabled duplicate k3s-agent.service (k3s.service is the server)")
+			}
+		}
 		fmt.Println("  Done")
 
 		// Restart SSH

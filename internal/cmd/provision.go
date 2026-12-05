@@ -375,9 +375,12 @@ func runScriptWithArgs(relPath string, args ...string) error {
 
 func ensureAssets() string {
 	tmpDir := "/tmp/mainframe-assets"
-	if _, err := os.Stat(tmpDir + "/.extracted"); err == nil {
+	if data, err := os.ReadFile(tmpDir + "/.version"); err == nil && strings.TrimSpace(string(data)) == version {
 		return tmpDir
 	}
+	// The binary's embedded assets change between releases. Never keep serving a
+	// previous release's harden/provision scripts after 'mf update'.
+	os.RemoveAll(tmpDir)
 	os.MkdirAll(tmpDir, 0755)
 	assets.Walk(".", func(path string, d fs.DirEntry, err error) error {
 		if path == "." || err != nil {
@@ -405,7 +408,7 @@ func ensureAssets() string {
 		os.WriteFile(tmpDir+"/"+path, data, 0644)
 		return nil
 	})
-	os.WriteFile(tmpDir+"/.extracted", []byte("ok"), 0644)
+	os.WriteFile(tmpDir+"/.version", []byte(version), 0644)
 	return tmpDir
 }
 

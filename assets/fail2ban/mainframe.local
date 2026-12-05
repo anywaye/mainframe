@@ -20,7 +20,7 @@ maxretry = 5
 # BEFORE fail2ban first starts: on start fail2ban re-reads the last findtime of the journal,
 # including the admin's own test logins, and would ban them at once. Never leave it empty.
 # With key-only SSH, exempting one address costs nothing.
-ignoreip = 127.0.0.1/8 ::1 <admin-ip>
+ignoreip = 127.0.0.1/8 ::1 100.64.0.0/10 <admin-ip>
 
 [sshd]
 enabled = true

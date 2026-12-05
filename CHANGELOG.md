@@ -1,3 +1,98 @@
+## [0.21.16] - 2026-12-05
+
+### Fixed
+- The VXLAN peer reconciliation now runs as a boot unit (`mainframe-k3s-network.service`)
+  with a persistent copy of `k3s-network.sh` in `/usr/local/sbin`. The first fix
+  installed only the FORWARD unit, so FDB entries could still be lost on the next reboot.
+
+## [0.21.15] - 2026-12-05
+
+### Fixed
+- Added `mainframe-forward.service`, installed by the firewall and `mf doctor --fix`, so
+  `FORWARD` stays `ACCEPT` after ufw or docker runs at boot. A reboot exposed the policy
+  reverting to `DROP`, which breaks flannel pod-to-pod traffic.
+- Added `lib/k3s-network.sh` and the `k3s-network` hardening section. It reads each node's
+  flannel `public-ip` and `VtepMAC` annotations and repairs missing VXLAN FDB entries.
+  Existing peers did not learn a replacement node's route, so the new node's pods could
+  not reach CoreDNS or pods on app-mf/data-mf.
+- `mf harden firewall` now also reconciles the k3s forwarding/VXLAN state.
+
+## [0.21.14] - 2026-12-05
+
+### Fixed
+- `mf doctor` only treats `k3s-agent.service` as a duplicate when it is still enabled.
+  A disabled leftover unit from a server conversion no longer fails the check.
+
+## [0.21.13] - 2026-12-05
+
+### Fixed
+- `mf harden firewall` now detects k3s and applies a `k3s` firewall profile instead of
+  `tailscale-only`. The old profile dropped 6443, 2380 and 8472 and took the cluster
+  down on app-mf and data-mf.
+- `firewall.sh` no longer treats an inactive ufw with stale rules as an "existing"
+  firewall; it applies the requested profile and enables protection.
+- The k3s profile keeps SSH over Tailscale and public break-glass, public 80/443, and
+  peer-restricted 6443, 2380, 10250, plus 8472/udp for flannel.
+- Tailscale DNS is disabled by default and `/etc/resolv.conf` is repaired when it
+  points at `100.100.100.100` without a working tailnet resolver.
+- `mf recover` no longer writes invalid `AuthenticationMethods any`, and it disables a
+  duplicate `k3s-agent.service` that would fight the k3s server for 127.0.0.1:6444.
+- `mf doctor` now checks for duplicate k3s units and missing cluster firewall ports.
+
+## [0.21.12] - 2026-12-05
+
+### Fixed
+- fail2ban hardening now restarts the service after writing its jail. `enable --now` does
+  not reload an already-running fail2ban, so the admin IP and Tailscale `ignoreip` range
+  previously stayed inactive until a manual restart.
+
+## [0.21.11] - 2026-12-05
+
+### Fixed
+- fail2ban hardening now derives the admin IP from `mainframe-deadman client-ip` or
+  `SSH_CONNECTION` when `SSH_CLIENT` is stripped by sudo, instead of whitelisting only
+  `127.0.0.1`.
+- The fail2ban template always ignores the Tailscale CGNAT range `100.64.0.0/10`, so a
+  legitimate Tailscale admin can never be banned by failed-key noise.
+
+## [0.21.10] - 2026-12-05
+
+### Fixed
+- `mf harden ssh` is now guarded by the selected sections, so `mf harden firewall` no longer
+  reruns SSH hardening.
+- Added the missing `firewall` hardening section. It runs the repo's `firewall.sh` in
+  `prod tailscale-only` mode after SSH is verified, restoring ufw and its Tailscale SSH rule.
+
+## [0.21.9] - 2026-12-05
+
+### Fixed
+- Embedded assets are re-extracted when the running `mf` version changes, instead of reusing
+  `/tmp/mainframe-assets` from an older release. This made `mf update` install a new binary but
+  keep executing the previous release's hardening scripts.
+
+## [0.21.8] - 2026-12-05
+
+### Fixed
+- `mf harden ssh` now removes `00-recovery.conf` even when only the `ssh` section is selected.
+  The audit block had swallowed the recovery cleanup and console check, so a host recovered with
+  `mf recover` restarted sshd with invalid `AuthenticationMethods any`, which made hardening fail
+  and left root password login enabled.
+
+## [0.21.7] - 2026-12-05
+
+### Fixed
+- `mf harden ssh` now repairs an existing admin user instead of only configuring one it creates.
+  - Reconciles mainframe-owned SSH keys (comments ending in `@mainframe`) into the admin
+    user's `authorized_keys`, falling back to all root keys when no mainframe-owned key exists.
+  - Ensures the admin user remains in `sudo` and `sshusers` and keeps passwordless sudo.
+- SSH verification can use `SSH_TEST_KEY` (defaulting to `/root/.ssh/breakglass`) so a
+  recovery break-glass key can prove admin access before root login is disabled.
+
+### Why
+A recovered VPS can have an existing admin user whose key or group membership was lost.
+The previous code skipped that user entirely and then skipped SSH hardening, leaving root
+password login enabled. This release makes the admin access repair idempotent.
+
 ## [0.21.6] - 2026-12-04
 
 ### Added

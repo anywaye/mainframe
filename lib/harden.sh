@@ -10,7 +10,7 @@ HARDEN_LOG="/var/log/mainframe-harden.log"
 exec > >(tee -a "$HARDEN_LOG") 2>&1
 echo "=== Hardening started at $(date) ==="
 echo "Sections: ${HARDEN_SECTIONS:-all}"
-: individual steps can fail without aborting
+# individual steps can fail without aborting
 HARDEN_ERRORS=0
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -85,7 +85,9 @@ if command -v lynis &>/dev/null || apt-get install -y -qq lynis 2>/dev/null; the
     fi
   fi
 fi
+fi
 
+if should_run "ssh"; then
 # 0. Console access check (lockout prevention)
 # Before disabling password SSH, verify console access exists.
 ROOT_PW_STATUS=$(passwd -S root 2>/dev/null | awk '{print $2}' || echo "unknown")
@@ -113,34 +115,48 @@ if [ -n "$EXISTING_SSH_CONFIGS" ] && [ "$FORCE_SSH" != "true" ]; then
   HARDEN_SSH_CRYPTO="false"
 fi
 
-fi
-
 # 0. Create admin user (non-root, for SSH access after hardening)
 # This prevents lockout: root SSH is disabled by hardening, so we need
 # a non-root admin user with SSH keys and passwordless sudo.
 ADMIN_USER="${ADMIN_USER:-ubuntu}"
-if id "$ADMIN_USER" &>/dev/null; then
-  echo "[harden] Admin user '$ADMIN_USER' already exists"
-else
+if ! id "$ADMIN_USER" &>/dev/null; then
   echo "[harden] Creating admin user '$ADMIN_USER'..."
   useradd -m -s /bin/bash "$ADMIN_USER" 2>/dev/null || true
-  # Copy root's SSH authorized_keys to admin user
-  if [ -f /root/.ssh/authorized_keys ]; then
-    mkdir -p /home/$ADMIN_USER/.ssh
-    cp /root/.ssh/authorized_keys /home/$ADMIN_USER/.ssh/authorized_keys
-    chown -R $ADMIN_USER:$ADMIN_USER /home/$ADMIN_USER/.ssh
-    chmod 700 /home/$ADMIN_USER/.ssh
-    chmod 600 /home/$ADMIN_USER/.ssh/authorized_keys
-    echo "[harden] Copied SSH keys to $ADMIN_USER"
-  fi
-  # Add to sudo and sshusers groups
-  usermod -aG sudo "$ADMIN_USER" 2>/dev/null || true
-  usermod -aG sshusers "$ADMIN_USER" 2>/dev/null || true
-  # Passwordless sudo
-  echo "$ADMIN_USER ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/$ADMIN_USER
-  chmod 440 /etc/sudoers.d/$ADMIN_USER
-  echo "[harden] Admin user '$ADMIN_USER' created with sudo access"
+else
+  echo "[harden] Admin user '$ADMIN_USER' already exists"
 fi
+
+# Always reconcile admin access. An existing admin may predate mainframe or may
+# have lost its keys during a recovery, so creating the user once is not enough.
+# Prefer mainframe-owned keys (comments ending in @mainframe) to avoid handing the
+# admin cafaye CI or other root-only keys. Fall back to all root keys on a fresh
+# box whose owner key is the only one present.
+mkdir -p /home/$ADMIN_USER/.ssh
+if [ -f /root/.ssh/authorized_keys ]; then
+  admin_keys="$(mktemp)"
+  if grep -q '@mainframe' /root/.ssh/authorized_keys; then
+    grep '@mainframe' /root/.ssh/authorized_keys > "$admin_keys"
+    echo "[harden] Reconciling mainframe-owned SSH keys for $ADMIN_USER"
+  else
+    cp /root/.ssh/authorized_keys "$admin_keys"
+    echo "[harden] No @mainframe keys found; reconciling all root keys for $ADMIN_USER"
+  fi
+  touch /home/$ADMIN_USER/.ssh/authorized_keys
+  while IFS= read -r key; do
+    [ -z "$key" ] && continue
+    grep -qxF "$key" /home/$ADMIN_USER/.ssh/authorized_keys || printf '%s\n' "$key" >> /home/$ADMIN_USER/.ssh/authorized_keys
+  done < "$admin_keys"
+  rm -f "$admin_keys"
+  chown -R $ADMIN_USER:$ADMIN_USER /home/$ADMIN_USER/.ssh
+  chmod 700 /home/$ADMIN_USER/.ssh
+  chmod 600 /home/$ADMIN_USER/.ssh/authorized_keys
+  echo "[harden] Reconciled SSH keys for $ADMIN_USER"
+fi
+usermod -aG sudo "$ADMIN_USER" 2>/dev/null || true
+usermod -aG sshusers "$ADMIN_USER" 2>/dev/null || true
+printf '%s ALL=(ALL) NOPASSWD: ALL\n' "$ADMIN_USER" > /etc/sudoers.d/$ADMIN_USER
+chmod 440 /etc/sudoers.d/$ADMIN_USER
+echo "[harden] Admin user '$ADMIN_USER' has sudo and sshusers access"
 
 # Verify admin user has SSH keys
 ADMIN_HAS_KEYS="false"
@@ -153,12 +169,20 @@ else
   echo "[harden] Set up SSH keys for $ADMIN_USER, then re-run hardening."
 fi
 
+# Prefer the break-glass key so the local verification proves the admin can log in
+# without depending on a private key that happens to be in the invoking user's agent.
+SSH_TEST_KEY="${SSH_TEST_KEY:-/root/.ssh/breakglass}"
+
 # Helper: test SSH access for a user (returns 0 if successful)
 test_ssh_access() {
   local user="$1"
   local host="${2:-127.0.0.1}"
   local timeout="${3:-5}"
-  ssh -o BatchMode=yes -o ConnectTimeout="$timeout" -o StrictHostKeyChecking=no       -o UserKnownHostsFile=/dev/null "$user@$host" "echo SSH_OK" 2>/dev/null | grep -q "SSH_OK"
+  local keyopt=""
+  if [ -n "${SSH_TEST_KEY:-}" ] && [ -f "$SSH_TEST_KEY" ]; then
+    keyopt="-i $SSH_TEST_KEY"
+  fi
+  ssh $keyopt -o BatchMode=yes -o ConnectTimeout="$timeout" -o StrictHostKeyChecking=no       -o UserKnownHostsFile=/dev/null "$user@$host" "echo SSH_OK" 2>/dev/null | grep -q "SSH_OK"
 }
 
 # Layer 1: Verify current SSH access works (baseline)
@@ -296,6 +320,29 @@ echo "  Admin SSH verified: $ADMIN_SSH_BEFORE"
 echo "  SSH hardening applied: $SSH_HARDENED"
 echo "  Root SSH blocked: $([ "$SSH_HARDENED" = "true" ] && echo 'yes' || echo 'no (root still accessible)')"
 echo ""
+fi
+
+if should_run "firewall"; then
+  HARDEN_FIREWALL_MODE="${HARDEN_FIREWALL_MODE:-}"
+  if [ -z "$HARDEN_FIREWALL_MODE" ]; then
+    if command -v k3s >/dev/null 2>&1 || systemctl list-unit-files 2>/dev/null | grep -qE '^k3s(-agent)?\.service'; then
+      HARDEN_FIREWALL_MODE="k3s"
+    else
+      HARDEN_FIREWALL_MODE="tailscale-only"
+    fi
+  fi
+  echo "[harden] Applying firewall (prod, $HARDEN_FIREWALL_MODE)..."
+  bash "$SCRIPT_DIR/firewall.sh" prod "$HARDEN_FIREWALL_MODE"
+fi
+
+# Persist FORWARD ACCEPT and repair the VXLAN peer routes after a reboot or a
+# node replacement. Both are required for pod-to-pod traffic across k3s nodes.
+if [ -f "$SCRIPT_DIR/k3s-network.sh" ] && { command -v k3s >/dev/null 2>&1 || systemctl list-unit-files 2>/dev/null | grep -qE '^k3s(-agent)?\.service'; }; then
+  if should_run "firewall" || should_run "k3s-network"; then
+    echo "[harden] Reconciling k3s forwarding and VXLAN peer routes..."
+    bash "$SCRIPT_DIR/k3s-network.sh" 2>&1 | tail -5
+  fi
+fi
 
 # 2. Sysctl (sane defaults)
 if should_run "sysctl" && [ "$HARDEN_BBR" = "true" ]; then
@@ -370,9 +417,14 @@ fi
 if should_run "fail2ban" && [ "$HARDEN_FAIL2BAN" = "true" ]; then
   apt-get install -y -qq fail2ban 2>&1 | tail -1 || true
   mkdir -p /etc/fail2ban/jail.d 2>/dev/null || true
-  # Determine admin IP from SSH connection
+  # Determine admin IP from the SSH session. sudo usually strips SSH_CLIENT, so
+  # consult the deadman helper and SSH_CONNECTION as well; never leave only localhost.
   ADMIN_IP="${SSH_CLIENT:-}"
   ADMIN_IP="${ADMIN_IP%% *}"
+  if [ -z "$ADMIN_IP" ] && command -v mainframe-deadman >/dev/null 2>&1; then
+    ADMIN_IP="$(mainframe-deadman client-ip 2>/dev/null || true)"
+  fi
+  [ -z "$ADMIN_IP" ] && ADMIN_IP="${SSH_CONNECTION%% *}"
   [ -z "$ADMIN_IP" ] && ADMIN_IP="127.0.0.1"
   # Get SSH port
   SSH_PORT=$(ss -tlnp 2>/dev/null | grep sshd | head -1 | sed -n 's/.*:\([0-9]*\).*/\1/p')
@@ -381,7 +433,10 @@ if should_run "fail2ban" && [ "$HARDEN_FAIL2BAN" = "true" ]; then
   if [ -f "$ASSETS_DIR/fail2ban/mainframe.local" ]; then
     sed -e "s/<ssh-port>/$SSH_PORT/g" -e "s/<admin-ip>/$ADMIN_IP/g" "$ASSETS_DIR/fail2ban/mainframe.local" > /etc/fail2ban/jail.d/mainframe.local
   fi
-  systemctl enable --now fail2ban 2>&1 | tail -1 || true
+  systemctl enable fail2ban 2>&1 | tail -1 || true
+  # enable --now is a no-op for an already-running jail; restart so the new
+  # ignoreip/admin IP and recidive settings take effect.
+  systemctl restart fail2ban 2>&1 | tail -1 || true
   echo "[harden] fail2ban installed (port=$SSH_PORT, admin=$ADMIN_IP)"
 fi
 
@@ -426,7 +481,7 @@ After=tailscaled.service
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash -c 'AUTHKEY="${TAILSCALE_AUTHKEY:-}"; [ -z "$AUTHKEY" ] && [ -f /var/lib/mainframe/tailscale-authkey ] && AUTHKEY=$(cat /var/lib/mainframe/tailscale-authkey); systemctl is-active --quiet tailscaled || systemctl restart tailscaled; tailscale status >/dev/null 2>&1 || tailscale up --authkey="$AUTHKEY" 2>/dev/null || true'
+ExecStart=/bin/bash -c 'AUTHKEY="${TAILSCALE_AUTHKEY:-}"; [ -z "$AUTHKEY" ] && [ -f /var/lib/mainframe/tailscale-authkey ] && AUTHKEY=$(cat /var/lib/mainframe/tailscale-authkey); systemctl is-active --quiet tailscaled || systemctl restart tailscaled; tailscale set --accept-dns=false 2>/dev/null || true; tailscale status >/dev/null 2>&1 || tailscale up --authkey="$AUTHKEY" --accept-dns=false 2>/dev/null || true; grep -q 100.100.100.100 /etc/resolv.conf 2>/dev/null && ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf || true'
 SVC
   cat > /etc/systemd/system/mainframe-tailscale-watchdog.timer << 'TIMER'
 [Unit]
@@ -485,6 +540,3 @@ fi
 fi
 
 echo "[harden] Done. Review audit output above."
-__zcode_status=$?
-if [ "$__zcode_status" -eq 0 ]; then pwd -P > '/var/folders/3b/kt90wy3d66lftws_dwtxxglm0000gn/T/zcode-b7de6963-4152-43df-8298-2837f660fd82-cwd'; fi
-exit "$__zcode_status"

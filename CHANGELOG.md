@@ -1,3 +1,11 @@
+## [0.21.10] - 2026-12-05
+
+### Fixed
+- `mf harden ssh` is now guarded by the selected sections, so `mf harden firewall` no longer
+  reruns SSH hardening.
+- Added the missing `firewall` hardening section. It runs the repo's `firewall.sh` in
+  `prod tailscale-only` mode after SSH is verified, restoring ufw and its Tailscale SSH rule.
+
 ## [0.21.9] - 2026-12-05
 
 ### Fixed

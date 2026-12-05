@@ -87,6 +87,7 @@ if command -v lynis &>/dev/null || apt-get install -y -qq lynis 2>/dev/null; the
 fi
 fi
 
+if should_run "ssh"; then
 # 0. Console access check (lockout prevention)
 # Before disabling password SSH, verify console access exists.
 ROOT_PW_STATUS=$(passwd -S root 2>/dev/null | awk '{print $2}' || echo "unknown")
@@ -319,6 +320,12 @@ echo "  Admin SSH verified: $ADMIN_SSH_BEFORE"
 echo "  SSH hardening applied: $SSH_HARDENED"
 echo "  Root SSH blocked: $([ "$SSH_HARDENED" = "true" ] && echo 'yes' || echo 'no (root still accessible)')"
 echo ""
+fi
+
+if should_run "firewall"; then
+  echo "[harden] Applying firewall (prod, tailscale-only)..."
+  bash "$SCRIPT_DIR/firewall.sh" prod tailscale-only
+fi
 
 # 2. Sysctl (sane defaults)
 if should_run "sysctl" && [ "$HARDEN_BBR" = "true" ]; then

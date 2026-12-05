@@ -1,3 +1,10 @@
+## [0.21.9] - 2026-12-05
+
+### Fixed
+- Embedded assets are re-extracted when the running `mf` version changes, instead of reusing
+  `/tmp/mainframe-assets` from an older release. This made `mf update` install a new binary but
+  keep executing the previous release's hardening scripts.
+
 ## [0.21.8] - 2026-12-05
 
 ### Fixed

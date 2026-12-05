@@ -400,9 +400,14 @@ fi
 if should_run "fail2ban" && [ "$HARDEN_FAIL2BAN" = "true" ]; then
   apt-get install -y -qq fail2ban 2>&1 | tail -1 || true
   mkdir -p /etc/fail2ban/jail.d 2>/dev/null || true
-  # Determine admin IP from SSH connection
+  # Determine admin IP from the SSH session. sudo usually strips SSH_CLIENT, so
+  # consult the deadman helper and SSH_CONNECTION as well; never leave only localhost.
   ADMIN_IP="${SSH_CLIENT:-}"
   ADMIN_IP="${ADMIN_IP%% *}"
+  if [ -z "$ADMIN_IP" ] && command -v mainframe-deadman >/dev/null 2>&1; then
+    ADMIN_IP="$(mainframe-deadman client-ip 2>/dev/null || true)"
+  fi
+  [ -z "$ADMIN_IP" ] && ADMIN_IP="${SSH_CONNECTION%% *}"
   [ -z "$ADMIN_IP" ] && ADMIN_IP="127.0.0.1"
   # Get SSH port
   SSH_PORT=$(ss -tlnp 2>/dev/null | grep sshd | head -1 | sed -n 's/.*:\([0-9]*\).*/\1/p')

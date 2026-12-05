@@ -1,3 +1,12 @@
+## [0.21.11] - 2026-12-05
+
+### Fixed
+- fail2ban hardening now derives the admin IP from `mainframe-deadman client-ip` or
+  `SSH_CONNECTION` when `SSH_CLIENT` is stripped by sudo, instead of whitelisting only
+  `127.0.0.1`.
+- The fail2ban template always ignores the Tailscale CGNAT range `100.64.0.0/10`, so a
+  legitimate Tailscale admin can never be banned by failed-key noise.
+
 ## [0.21.10] - 2026-12-05
 
 ### Fixed

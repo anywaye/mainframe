@@ -85,6 +85,7 @@ if command -v lynis &>/dev/null || apt-get install -y -qq lynis 2>/dev/null; the
     fi
   fi
 fi
+fi
 
 # 0. Console access check (lockout prevention)
 # Before disabling password SSH, verify console access exists.
@@ -111,8 +112,6 @@ if [ -n "$EXISTING_SSH_CONFIGS" ] && [ "$FORCE_SSH" != "true" ]; then
   echo "[harden] Skipping SSH hardening to preserve existing config."
   echo "[harden] To override: set FORCE_SSH=true"
   HARDEN_SSH_CRYPTO="false"
-fi
-
 fi
 
 # 0. Create admin user (non-root, for SSH access after hardening)

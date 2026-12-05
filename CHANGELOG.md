@@ -1,3 +1,11 @@
+## [0.21.8] - 2026-12-05
+
+### Fixed
+- `mf harden ssh` now removes `00-recovery.conf` even when only the `ssh` section is selected.
+  The audit block had swallowed the recovery cleanup and console check, so a host recovered with
+  `mf recover` restarted sshd with invalid `AuthenticationMethods any`, which made hardening fail
+  and left root password login enabled.
+
 ## [0.21.7] - 2026-12-05
 
 ### Fixed

@@ -48,6 +48,7 @@ Skip the audit baseline:
 				{"ssh", "SSH hardening (key-only, AllowGroups, crypto)"},
 				{"docker", "Docker daemon hardening (icc, logging)"},
 				{"firewall", "Firewall rules (ufw, default deny)"},
+				{"k3s-network", "Reconcile k3s FORWARD policy and VXLAN peer routes"},
 				{"sysctl", "Kernel parameters (BBR, redirects, rp_filter)"},
 				{"journald", "Log size limits"},
 				{"unattended", "Automatic security updates"},

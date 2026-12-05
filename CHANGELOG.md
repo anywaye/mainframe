@@ -1,3 +1,15 @@
+## [0.21.15] - 2026-12-05
+
+### Fixed
+- Added `mainframe-forward.service`, installed by the firewall and `mf doctor --fix`, so
+  `FORWARD` stays `ACCEPT` after ufw or docker runs at boot. A reboot exposed the policy
+  reverting to `DROP`, which breaks flannel pod-to-pod traffic.
+- Added `lib/k3s-network.sh` and the `k3s-network` hardening section. It reads each node's
+  flannel `public-ip` and `VtepMAC` annotations and repairs missing VXLAN FDB entries.
+  Existing peers did not learn a replacement node's route, so the new node's pods could
+  not reach CoreDNS or pods on app-mf/data-mf.
+- `mf harden firewall` now also reconciles the k3s forwarding/VXLAN state.
+
 ## [0.21.14] - 2026-12-05
 
 ### Fixed

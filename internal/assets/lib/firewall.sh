@@ -4,6 +4,7 @@ set -euo pipefail
 
 MODE="${1:-dev}"
 FIREWALL_MODE="${2:-}"
+FIREWALL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Validate mode
 if [ "$MODE" != "dev" ] && [ "$MODE" != "prod" ]; then
@@ -112,6 +113,9 @@ if [ "$UFW_ACTIVE" = "true" ] && [ "$FORCE_FIREWALL" != "true" ]; then
   sed -i 's/^DEFAULT_FORWARD_POLICY=.*/DEFAULT_FORWARD_POLICY="ACCEPT"/' /etc/default/ufw 2>/dev/null || true
   if k3s_detected; then
     apply_k3s_rules
+    if [ -f "$FIREWALL_DIR/k3s-network.sh" ]; then
+      bash "$FIREWALL_DIR/k3s-network.sh" --forward-only >/dev/null 2>&1 || true
+    fi
   else
     ufw allow 8472/udp comment 'Flannel VXLAN (k3s)' >/dev/null 2>&1 || true
   fi
@@ -223,4 +227,10 @@ else
   ufw disable
   echo "[firewall] Firewall disabled for safety. Fix manually, then re-enable."
   exit 1
+fi
+
+# Persist FORWARD ACCEPT after ufw/docker at every boot. k3s sets it at
+# startup, but ufw or docker can reset it to DROP on a later boot.
+if k3s_detected && [ -f "$FIREWALL_DIR/k3s-network.sh" ]; then
+  bash "$FIREWALL_DIR/k3s-network.sh" --forward-only >/dev/null 2>&1 || true
 fi

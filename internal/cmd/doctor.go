@@ -155,6 +155,9 @@ var doctorCmd = &cobra.Command{
 					s = strings.ReplaceAll(s, `DEFAULT_FORWARD_POLICY="DROP"`, `DEFAULT_FORWARD_POLICY="ACCEPT"`)
 					os.WriteFile(conf, []byte(s), 0644)
 				}
+				if path := findAsset("lib/k3s-network.sh"); path != "" {
+					exec.Command("sudo", "bash", path, "--forward-only").Run()
+				}
 				return nil
 			})
 
@@ -187,6 +190,20 @@ var doctorCmd = &cobra.Command{
 			}
 			check("k3s cluster ports allowed in ufw", len(missing) == 0,
 				"run 'mf harden firewall' (k3s profile); missing: "+strings.Join(missing, ", "))
+		}
+
+		// ufw and docker can reset FORWARD to DROP after a reboot, and flannel
+		// can miss a replacement node's VtepMAC. Reconcile both from the node
+		// annotations so cross-node pod traffic survives restarts.
+		if hasK3s {
+			if path := findAsset("lib/k3s-network.sh"); path != "" {
+				checkErr := exec.Command("sudo", "bash", path, "--check").Run()
+				fixable("k3s forwarding and VXLAN peer routes", checkErr == nil,
+					"reconcile k3s FORWARD policy and VXLAN FDB entries",
+					func() error {
+						return exec.Command("sudo", "bash", path).Run()
+					})
+			}
 		}
 
 		// --- Summary ---

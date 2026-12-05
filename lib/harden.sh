@@ -335,6 +335,15 @@ if should_run "firewall"; then
   bash "$SCRIPT_DIR/firewall.sh" prod "$HARDEN_FIREWALL_MODE"
 fi
 
+# Persist FORWARD ACCEPT and repair the VXLAN peer routes after a reboot or a
+# node replacement. Both are required for pod-to-pod traffic across k3s nodes.
+if [ -f "$SCRIPT_DIR/k3s-network.sh" ] && { command -v k3s >/dev/null 2>&1 || systemctl list-unit-files 2>/dev/null | grep -qE '^k3s(-agent)?\.service'; }; then
+  if should_run "firewall" || should_run "k3s-network"; then
+    echo "[harden] Reconciling k3s forwarding and VXLAN peer routes..."
+    bash "$SCRIPT_DIR/k3s-network.sh" 2>&1 | tail -5
+  fi
+fi
+
 # 2. Sysctl (sane defaults)
 if should_run "sysctl" && [ "$HARDEN_BBR" = "true" ]; then
   echo "[harden] Applying sysctl (including BBR)..."

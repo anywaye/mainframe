@@ -49,18 +49,32 @@ func loadRegistry() (map[string]interface{}, error) {
 func mcpListCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
-		Short: "List all MCP servers and their status",
+		Short: "List MCP servers and their status on this machine",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			configDir := resolveConfigDir()
+			originalDir, _ := os.Getwd()
+			if err := os.Chdir(configDir); err != nil {
+				return err
+			}
+			defer os.Chdir(originalDir)
 			reg, err := loadRegistry()
 			if err != nil {
 				return err
+			}
+			allowed, err := enabledMCPServers(configDir)
+			if err != nil {
+				return err
+			}
+			allowedSet := map[string]bool{}
+			for _, name := range allowed {
+				allowedSet[name] = true
 			}
 			servers := reg["servers"].(map[string]interface{})
 			fmt.Printf("%-25s %-10s %-8s %s\n", "SERVER", "TYPE", "ENABLED", "DESCRIPTION")
 			for name, info := range servers {
 				infoMap := info.(map[string]interface{})
 				sType := infoMap["type"].(string)
-				enabled := infoMap["enabled"].(bool)
+				enabled := infoMap["enabled"].(bool) && allowedSet[name]
 				desc := ""
 				if d, ok := infoMap["description"].(string); ok {
 					desc = d

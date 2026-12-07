@@ -72,6 +72,7 @@ my-mainframe/
 ├── runtimes.conf          # Language versions (mise format)
 ├── mcp/                   # MCP servers (registry + configs)
 ├── skills/                # AI agent skills
+├── services/              # Autostart services (one YAML per service)
 ├── shell/                 # Shell config (optional)
 ├── git/                   # Git config (optional)
 ├── editor/                # Editor config (optional)
@@ -175,6 +176,63 @@ Supported agents: ZCode, OpenCode (extensible to others).
 | `mf mcp add SERVER` | Add MCP server |
 | `mf mcp apply` | Apply MCP config to agents |
 | `mf mcp test SERVER` | Test MCP server |
+
+### Services
+| Command | Description |
+|---|---|
+| `mf services list` | List declared services and whether they apply to this machine |
+| `mf services enabled` | Print enabled service names as JSON |
+| `mf services status` | Show native unit status for enabled services |
+| `mf apply services` | Render, install and activate service units |
+
+#### Declaring a service
+
+The framework does not ship a list of services. Each config repo declares its
+own under `services/<name>.yml`. The file name is the service name (override
+with `name:`). `mf apply services` renders a native unit and activates it;
+nothing is written outside your config until you run apply.
+
+```yaml
+# services/worker.yml - generic example, not a framework-provided service
+description: Example worker
+command: /usr/local/bin/worker --serve
+type: simple          # simple = long-running; oneshot (default) = daemon starter
+restart: on-failure   # simple only: on-failure (default), always, no
+scope: user           # user (default) or system (uses sudo)
+working_dir: ~/code/worker
+environment_file: ~/.config/worker/env
+enabled: true         # default true
+os:                   # optional per-OS overrides of command/paths
+  darwin:
+    command: /opt/homebrew/bin/worker --serve
+```
+
+On Linux this becomes `~/.config/systemd/user/<name>.service` (or
+`/etc/systemd/system/<name>.service` for `scope: system`); on macOS it becomes
+`~/Library/LaunchAgents/com.mainframe.<name>.plist`. Units are rewritten only
+when their content changes, then enabled and started. `oneshot` units use
+`RemainAfterExit` so a command that launches a background daemon still shows as
+active. `mf apply services --dry-run` prints the unit paths and activation
+commands without changing anything.
+
+#### Per-machine selection
+
+Fleet entries use the same allowlist/subtract model as MCP servers:
+
+```yaml
+# fleet/dev.yml
+machines:
+  - name: laptop
+    services:
+      enabled: [worker]     # allowlist: only these services apply here
+  - name: devbox
+    services:
+      disabled: [worker]    # subtract from each service's own enabled flag
+```
+
+Use `mf services list` / `mf services enabled` to see what applies to the
+current machine. Config repos without a matching fleet entry use the global
+`enabled:` values from the service files.
 
 ### Secrets
 | Command | Description |

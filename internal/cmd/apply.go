@@ -52,6 +52,7 @@ func allSteps() []stepFunc {
 		{"gpg-keys", "Fetch GPG keys from password manager", applyGPGKeys},
 		{"mcp", "Sync MCP configuration", applyMCPConfig},
 		{"skills", "Sync AI agent skills", applySkills},
+		{"services", "Sync service autostart", applyServices},
 		{"bin", "Sync bin scripts", applyBinScripts},
 		{"os-settings", "Apply OS-specific settings", func(dry bool) {
 			fam := detectOSFamily("")

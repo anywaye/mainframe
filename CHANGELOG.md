@@ -1,3 +1,17 @@
+## [0.21.18] - 2026-12-07
+
+### Added
+- Generic service autostart: config repos declare `services/<name>.yml` files and
+  `mf apply services` renders native units — systemd user/system units on Linux
+  and LaunchAgents on macOS — then enables and starts them idempotently. The
+  framework defines no services itself; commands, paths, scope, type, restart
+  policy, per-OS overrides and enable flags all come from the config repo.
+- Fleet entries accept `services.enabled` (allowlist) and `services.disabled`
+  (subtract from global defaults), matching the MCP selection model.
+- `mf services list`, `mf services enabled` and `mf services status` for
+  inspecting declarations and native unit state.
+- New config repos scaffold a `services/` directory and declare `services:` in
+  the `mainframe.yml` template.
 ## [0.21.16] - 2026-12-05
 
 ### Fixed

@@ -35,6 +35,7 @@ var newCmd = &cobra.Command{
 			dir + "/mcp",
 			dir + "/mcp/servers",
 			dir + "/skills/common",
+			dir + "/services",
 			dir + "/agents",
 			dir + "/install",
 			dir + "/resources",
@@ -66,13 +67,14 @@ var newCmd = &cobra.Command{
 			dir + "/git/gitconfig":          gitconfigTemplate,
 			dir + "/ssh/config":             sshConfigTemplate,
 			dir + "/skills/common/.gitkeep": "",
+			dir + "/services/.gitkeep":      "",
 			dir + "/bin/.gitkeep":           "",
 			dir + "/editor/.gitkeep":        "",
 			dir + "/terminal/.gitkeep":      "",
 			dir + "/agents/.gitkeep":        "",
 			dir + "/install/.gitkeep":       "",
-			dir + "/fleet/dev.yml":           fleetDevYML,
-			dir + "/fleet/prod.yml":          fleetProdYML,
+			dir + "/fleet/dev.yml":          fleetDevYML,
+			dir + "/fleet/prod.yml":         fleetProdYML,
 		}
 		for path, content := range files {
 			if err := os.WriteFile(path, []byte(content), 0644); err != nil {
@@ -136,6 +138,7 @@ dev:
   ssh: ssh/
   bin: bin/
   skills: skills/
+  services: services/
   mcp:
     registry: mcp/registry.json
     config: mcp/config.json

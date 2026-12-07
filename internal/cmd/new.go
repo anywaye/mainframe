@@ -60,6 +60,7 @@ var newCmd = &cobra.Command{
 			dir + "/sync.sh":                syncSh,
 			dir + "/mcp/registry.json":      mcpRegistry,
 			dir + "/mcp/config.json":        mcpConfig,
+			dir + "/dns.yml":                dnsYAML,
 			dir + "/sandbox.yml":            sandboxYML,
 			dir + "/os.sh":                  osSh,
 			dir + "/os/darwin.sh":           darwinDefaults,
@@ -139,6 +140,7 @@ dev:
   bin: bin/
   skills: skills/
   services: services/
+  dns: dns.yml
   mcp:
     registry: mcp/registry.json
     config: mcp/config.json
@@ -452,3 +454,10 @@ machines: []
 # Add machines with: mf fleet add prod <name> --host <host> --os <os>
 # Or edit this file directly.
 `
+const dnsYAML = `# DNS resolver settings. No interfaces configured by default.
+# interfaces:
+#   eth0:
+#     os: linux
+#     servers: [1.1.1.1, 8.8.8.8]   # your own resolvers
+#     domains: ["~."]
+#     default_route: true`

@@ -39,6 +39,7 @@ func allSteps() []stepFunc {
 			fmt.Printf("  OS family: %s\n", fam)
 		}},
 		{"tailscale", "Check Tailscale connectivity", applyTailscale},
+		{"dns", "Sync DNS resolver settings", applyDNS},
 		{"runtimes", "Install language runtimes", applyRuntimes},
 		{"custom-installs", "Run custom install scripts", applyCustomInstalls},
 		{"shell", "Sync shell configuration", applyShellConfig},

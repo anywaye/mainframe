@@ -1,3 +1,10 @@
+## [0.21.19] - 2026-12-08
+
+### Added
+- Generic DNS resolver config: dns.yml declares interfaces, servers, domains and default-route policy; mf dns apply / mf apply dns apply it and install mainframe-dns.service on Linux so public DNS survives a reboot. macOS uses networksetup. No resolver addresses are built into the framework.
+- Services can declare after: and wants: unit dependencies so they start after DNS is restored at boot.
+- mf dns status, a dns: pointer in the mf new template and a commented dns.yml scaffold.
+
 ## [0.21.18] - 2026-12-07
 
 ### Added

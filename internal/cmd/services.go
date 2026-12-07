@@ -40,6 +40,8 @@ type Service struct {
 	WorkingDir      string               `yaml:"working_dir,omitempty"`
 	EnvironmentFile string               `yaml:"environment_file,omitempty"`
 	Enabled         *bool                `yaml:"enabled,omitempty"`
+	After           []string             `yaml:"after,omitempty"`
+	Wants           []string             `yaml:"wants,omitempty"`
 	OS              map[string]ServiceOS `yaml:"os,omitempty"`
 	file            string
 }
@@ -122,6 +124,8 @@ func resolveService(s Service, darwin bool) (ResolvedService, error) {
 		Scope:           s.Scope,
 		WorkingDir:      s.WorkingDir,
 		EnvironmentFile: s.EnvironmentFile,
+		After:           s.After,
+		Wants:           s.Wants,
 	}
 	if override, ok := s.OS[key]; ok {
 		if override.Command != "" {

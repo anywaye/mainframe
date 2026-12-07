@@ -73,6 +73,7 @@ my-mainframe/
 ├── mcp/                   # MCP servers (registry + configs)
 ├── skills/                # AI agent skills
 ├── services/              # Autostart services (one YAML per service)
+├── dns.yml                # DNS resolver settings (optional)
 ├── shell/                 # Shell config (optional)
 ├── git/                   # Git config (optional)
 ├── editor/                # Editor config (optional)
@@ -233,6 +234,29 @@ machines:
 Use `mf services list` / `mf services enabled` to see what applies to the
 current machine. Config repos without a matching fleet entry use the global
 `enabled:` values from the service files.
+
+### DNS
+| Command | Description |
+|---|---|
+| `mf dns status` | Show current resolver settings for configured interfaces |
+| `mf dns apply` | Apply `dns.yml` now and install the boot unit |
+| `mf apply dns` | Same step, inside a full apply |
+
+`dns.yml` is declarative; the framework has no built-in resolvers:
+
+```yaml
+interfaces:
+  eth0:
+    os: linux              # linux or darwin; omit for both
+    servers: [1.1.1.1, 8.8.8.8]
+    domains: ["~."]        # route all lookups to these resolvers
+    default_route: true
+```
+
+On Linux this applies with `resolvectl` and installs `mainframe-dns.service`
+(enabled at boot) so public DNS survives a reboot. On macOS it applies with
+`networksetup`. Services can declare `after: [mainframe-dns.service]` and
+`wants: [mainframe-dns.service]` so they wait for DNS at boot.
 
 ### Secrets
 | Command | Description |

@@ -16,6 +16,8 @@ type ResolvedService struct {
 	Scope           string // user or system
 	WorkingDir      string
 	EnvironmentFile string
+	After           []string
+	Wants           []string
 }
 
 // systemdEscape quotes a shell command for use inside ExecStart's single quotes.
@@ -31,7 +33,15 @@ func renderSystemdUnit(s ResolvedService) string {
 		description = s.Name + " service"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "[Unit]\nDescription=%s\nAfter=network.target\n\n[Service]\n", description)
+	fmt.Fprintf(&b, "[Unit]\nDescription=%s\nAfter=network.target", description)
+	for _, unit := range s.After {
+		fmt.Fprintf(&b, " %s", unit)
+	}
+	b.WriteString("\n")
+	for _, unit := range s.Wants {
+		fmt.Fprintf(&b, "Wants=%s\n", unit)
+	}
+	b.WriteString("\n[Service]\n")
 	if s.Type == "simple" {
 		b.WriteString("Type=simple\n")
 		restart := s.Restart

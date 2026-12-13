@@ -1,3 +1,9 @@
+## [0.21.29] - 2026-12-14
+
+### Fixed
+- Asset cache is isolated per uid; a root-owned stale cache can no longer make `mf harden` run missing scripts.
+- Extraction errors are reported instead of ignored, and a `.complete` marker prevents a partial cache from being reused.
+
 ## [0.21.28] - 2026-12-14
 
 ### Fixed

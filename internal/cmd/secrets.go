@@ -757,6 +757,7 @@ var secretsSetupInfisicalCmd = &cobra.Command{
 		tokenDir := filepath.Join(home, ".config", "secrets")
 		os.MkdirAll(tokenDir, 0700)
 		os.WriteFile(filepath.Join(tokenDir, "INFISICAL_AGENT_TOKEN"), []byte(token), 0600)
+		os.WriteFile(filepath.Join(tokenDir, "INFISICAL_PROJECT_ID"), []byte(projectID), 0600)
 
 		// Wire infisical MCP into ~/.zcode/cli/config.json
 		configPath := filepath.Join(home, ".zcode", "cli", "config.json")

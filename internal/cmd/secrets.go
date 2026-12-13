@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -669,13 +670,32 @@ var secretsSetupInfisicalCmd = &cobra.Command{
 
 		// Bootstrap (ignore if already bootstrapped); capture org id
 		orgID := ""
-		bsOut, _ := exec.Command("infisical", "bootstrap", "--domain", "http://localhost:8090", "--email", "kaka@anywaye.com", "--password", adminPass, "--organization", "mainframe", "--ignore-if-bootstrapped", "--output", "json").Output()
+		bsOut, _ := exec.Command("infisical", "bootstrap", "--domain", "http://localhost:8090", "--email", "kaka@anywaye.com", "--password", adminPass, "--organization", "mainframe", "--ignore-if-bootstrapped", "--log-destination", "stdout", "--silent", "--output", "json").Output()
 		// parse org id from JSON
 		var bsData map[string]interface{}
 		if json.Unmarshal(bsOut, &bsData) == nil {
 			if org, ok := bsData["organization"].(map[string]interface{}); ok {
 				if id, ok := org["id"].(string); ok {
 					orgID = id
+				}
+			}
+		}
+		if orgID == "" {
+			if identity, ok := bsData["identity"].(map[string]interface{}); ok {
+				if creds, ok := identity["credentials"].(map[string]interface{}); ok {
+					if token, ok := creds["token"].(string); ok {
+						parts := strings.Split(token, ".")
+						if len(parts) >= 2 {
+							if payload, err := base64.RawURLEncoding.DecodeString(parts[1]); err == nil {
+								var claims map[string]interface{}
+								if json.Unmarshal(payload, &claims) == nil {
+									if id, ok := claims["orgId"].(string); ok {
+										orgID = id
+									}
+								}
+							}
+						}
+					}
 				}
 			}
 		}

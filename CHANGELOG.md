@@ -1,3 +1,8 @@
+## [0.21.22] - 2026-12-13
+
+### Fixed
+- Generated agent-store compose file binds 127.0.0.1:8090 only.
+
 ## [0.21.21] - 2026-12-13
 
 ### Fixed

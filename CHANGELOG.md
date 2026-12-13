@@ -1,3 +1,8 @@
+## [0.21.25] - 2026-12-13
+
+### Fixed
+- Agent store bootstrap parses the org id from the bootstrap token when no organization object is returned.
+
 ## [0.21.24] - 2026-12-13
 
 ### Fixed

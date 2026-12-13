@@ -1,3 +1,12 @@
+## [0.21.30] - 2026-12-14
+
+### Changed
+- mf secrets no longer exposes vendor-named commands; provision/publish are the only agent-store commands.
+- The internal publish call no longer spawns a vendor-named subprocess.
+
+### Added
+- Test asserting no user-facing command names the secret-store vendor.
+
 ## [0.21.29] - 2026-12-14
 
 ### Fixed

@@ -4,10 +4,33 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 )
+
+func credentialHelpersArePortable() (bool, []string) {
+	out, err := exec.Command("git", "config", "--get-regexp", "^credential\\..*\\.helper$").Output()
+	if err != nil && len(out) == 0 {
+		return true, nil
+	}
+	bad := []string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, " ", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		value := parts[1]
+		if strings.HasPrefix(value, "!") && strings.Contains(value, "/") {
+			bad = append(bad, line)
+		}
+	}
+	return len(bad) == 0, bad
+}
 
 var doctorFix bool
 var doctorDryRun bool
@@ -205,6 +228,47 @@ var doctorCmd = &cobra.Command{
 					})
 			}
 		}
+
+		// --- Git / GitHub auth portability ---
+		portable, badHelpers := credentialHelpersArePortable()
+		fixable("portable credential helper (no absolute path)", portable,
+			"set credential helper to !gh auth git-credential; never run gh auth setup-git",
+			func() error {
+				for _, section := range []string{
+					"credential.https://github.com.helper",
+					"credential.https://gist.github.com.helper",
+				} {
+					if err := exec.Command("git", "config", "--global", "--replace-all", section, "!gh auth git-credential").Run(); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+		if !portable {
+			fmt.Printf("         Offending values: %s\n", strings.Join(badHelpers, "; "))
+		}
+		_, ghErr := exec.LookPath("gh")
+		check("gh installed on PATH", ghErr == nil, "install gh")
+		if ghErr == nil {
+			status, _ := exec.Command("gh", "auth", "status").CombinedOutput()
+			check("gh authenticated", strings.Contains(string(status), "Logged in"), "gh auth login")
+			keyList, keyErr := exec.Command("gh", "ssh-key", "list").CombinedOutput()
+			if keyErr != nil || strings.Contains(string(keyList), "admin:public_key") {
+				fmt.Println("  [SKIP] GitHub public key check (needs admin:public_key scope)")
+			} else {
+				check("GitHub public key registered", len(strings.TrimSpace(string(keyList))) > 0, "run mf git setup")
+			}
+		}
+		userHome, _ := os.UserHomeDir()
+		machineKeys, _ := filepath.Glob(filepath.Join(userHome, ".ssh", "id_ed25519_*"))
+		check("per-machine SSH key present", len(machineKeys) > 0, "run mf git setup")
+		if len(machineKeys) == 0 {
+			fmt.Println("         per-machine SSH key missing (run mf git setup); legacy ~/.ssh/id_ed25519 does not count")
+		}
+		knownHostsErr := exec.Command("ssh-keygen", "-F", "github.com", "-f", filepath.Join(userHome, ".ssh", "known_hosts")).Run()
+		check("github.com in known_hosts", knownHostsErr == nil, "run mf git setup")
+		sshOut, _ := exec.Command("ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "git@github.com").CombinedOutput()
+		check("GitHub SSH authentication", strings.Contains(string(sshOut), "successfully authenticated") || strings.Contains(string(sshOut), "Hi "), "run mf git setup")
 
 		// --- Summary ---
 		fmt.Println()

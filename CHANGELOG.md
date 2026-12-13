@@ -1,3 +1,8 @@
+## [0.21.26] - 2026-12-13
+
+### Fixed
+- Agent-store token is never published from the canonical store; each machine keeps its own credential.
+
 ## [0.21.25] - 2026-12-13
 
 ### Fixed

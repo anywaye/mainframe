@@ -818,6 +818,14 @@ var secretsSetupInfisicalCmd = &cobra.Command{
 
 // --- push to Infisical (optional broker) ---
 
+// machineLocalSecrets are generated independently on each machine by the
+// agent-store provision step. They must never be published from the canonical
+// store or materialized from it, or one machine ends up holding another
+// machine's credential.
+var machineLocalSecrets = map[string]bool{
+	"INFISICAL_AGENT_TOKEN": true,
+}
+
 var secretsPushInfisicalCmd = &cobra.Command{
 	Use:   "push-infisical",
 	Short: "Sync local secrets to local Infisical instance (for agent brokering)",
@@ -852,6 +860,9 @@ var secretsPushInfisicalCmd = &cobra.Command{
 		}
 
 		for name, value := range secrets {
+			if machineLocalSecrets[name] {
+				continue
+			}
 			setCmd := exec.Command("infisical", "secrets", "set", name+"="+value,
 				"--path=/", "--env=dev", "--projectId="+projectID, "--domain="+host)
 			setCmd.Stdout = os.Stdout

@@ -21,3 +21,12 @@ func TestAgentStoreEnabled(t *testing.T) {
 		t.Fatal("agent store enabled without config")
 	}
 }
+
+func TestMachineLocalSecretsNotSynced(t *testing.T) {
+	if !machineLocalSecrets["INFISICAL_AGENT_TOKEN"] {
+		t.Fatal("agent token must be machine-local and never published")
+	}
+	if machineLocalSecrets["SSH_KEY_GITHUB"] {
+		t.Fatal("canonical secrets must remain publishable")
+	}
+}

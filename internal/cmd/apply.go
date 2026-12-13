@@ -39,6 +39,7 @@ func allSteps() []stepFunc {
 			fmt.Printf("  OS family: %s\n", fam)
 		}},
 		{"tailscale", "Check Tailscale connectivity", applyTailscale},
+		{"dns", "Sync DNS resolver settings", applyDNS},
 		{"runtimes", "Install language runtimes", applyRuntimes},
 		{"custom-installs", "Run custom install scripts", applyCustomInstalls},
 		{"shell", "Sync shell configuration", applyShellConfig},
@@ -52,6 +53,7 @@ func allSteps() []stepFunc {
 		{"gpg-keys", "Fetch GPG keys from password manager", applyGPGKeys},
 		{"mcp", "Sync MCP configuration", applyMCPConfig},
 		{"skills", "Sync AI agent skills", applySkills},
+		{"services", "Sync service autostart", applyServices},
 		{"bin", "Sync bin scripts", applyBinScripts},
 		{"os-settings", "Apply OS-specific settings", func(dry bool) {
 			fam := detectOSFamily("")

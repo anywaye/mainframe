@@ -22,13 +22,14 @@ type MCPSelection struct {
 
 // FleetMachine represents a single machine in a fleet.
 type FleetMachine struct {
-	Name      string         `yaml:"name"`
-	Host      string         `yaml:"host"`      // "local" or "user@host"
-	OS        string         `yaml:"os"`        // macos, ubuntu-24.04, debian-12, etc.
-	Mode      string         `yaml:"mode"`      // dev or prod
-	SSHKey    string         `yaml:"ssh_key"`   // Infisical secret name for SSH key
-	Sandboxes *SandboxConfig `yaml:"sandboxes"` // override fleet-level setting
-	MCP       MCPSelection   `yaml:"mcp,omitempty"`
+	Name      string           `yaml:"name"`
+	Host      string           `yaml:"host"`      // "local" or "user@host"
+	OS        string           `yaml:"os"`        // macos, ubuntu-24.04, debian-12, etc.
+	Mode      string           `yaml:"mode"`      // dev or prod
+	SSHKey    string           `yaml:"ssh_key"`   // Infisical secret name for SSH key
+	Sandboxes *SandboxConfig   `yaml:"sandboxes"` // override fleet-level setting
+	MCP       MCPSelection     `yaml:"mcp,omitempty"`
+	Services  ServiceSelection `yaml:"services,omitempty"`
 }
 
 // FleetConfig represents a fleet definition.

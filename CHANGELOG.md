@@ -1,3 +1,62 @@
+## [0.21.26] - 2026-12-13
+
+### Fixed
+- Agent-store token is never published from the canonical store; each machine keeps its own credential.
+
+## [0.21.25] - 2026-12-13
+
+### Fixed
+- Agent store bootstrap parses the org id from the bootstrap token when no organization object is returned.
+
+## [0.21.24] - 2026-12-13
+
+### Fixed
+- Agent store bootstrap now reads JSON from stdout and parses the org id from the bootstrap token.
+
+## [0.21.23] - 2026-12-13
+
+### Fixed
+- Agent secret store project ID is written to a local file and referenced with {file:...}; no literal IDs in agent config.
+
+## [0.21.22] - 2026-12-13
+
+### Fixed
+- Generated agent-store compose file binds 127.0.0.1:8090 only.
+
+## [0.21.21] - 2026-12-13
+
+### Fixed
+- Local agent secret store now binds to 127.0.0.1 only, not all interfaces.
+
+## [0.21.20] - 2026-12-13
+
+### Added
+- Vendor-neutral agent secret store: secrets.agent_store: managed in config and mf secrets provision / mf secrets publish. The current driver is hidden behind the generic API; no vendor names are needed in user config or commands.
+- mf apply secrets provisions and publishes secrets to the local agent store when configured.
+- Agent configs receive secret references as {file:...} paths, never literal tokens.
+- mf new and mf capture templates use generic secret-store settings.
+
+## [0.21.19] - 2026-12-08
+
+### Added
+- Generic DNS resolver config: dns.yml declares interfaces, servers, domains and default-route policy; mf dns apply / mf apply dns apply it and install mainframe-dns.service on Linux so public DNS survives a reboot. macOS uses networksetup. No resolver addresses are built into the framework.
+- Services can declare after: and wants: unit dependencies so they start after DNS is restored at boot.
+- mf dns status, a dns: pointer in the mf new template and a commented dns.yml scaffold.
+
+## [0.21.18] - 2026-12-07
+
+### Added
+- Generic service autostart: config repos declare `services/<name>.yml` files and
+  `mf apply services` renders native units — systemd user/system units on Linux
+  and LaunchAgents on macOS — then enables and starts them idempotently. The
+  framework defines no services itself; commands, paths, scope, type, restart
+  policy, per-OS overrides and enable flags all come from the config repo.
+- Fleet entries accept `services.enabled` (allowlist) and `services.disabled`
+  (subtract from global defaults), matching the MCP selection model.
+- `mf services list`, `mf services enabled` and `mf services status` for
+  inspecting declarations and native unit state.
+- New config repos scaffold a `services/` directory and declare `services:` in
+  the `mainframe.yml` template.
 ## [0.21.16] - 2026-12-05
 
 ### Fixed

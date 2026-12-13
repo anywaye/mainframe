@@ -209,10 +209,8 @@ hardening:
   fail2ban: true
 
 secrets:
-  backend: infisical
-  host: "http://localhost:8080"
-  project: "mainframe"
-  environment: "dev"
+  backend: local
+  agent_store: managed
 
 packages: packages.conf
 runtimes: runtimes.conf

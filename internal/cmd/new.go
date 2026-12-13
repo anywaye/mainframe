@@ -35,6 +35,7 @@ var newCmd = &cobra.Command{
 			dir + "/mcp",
 			dir + "/mcp/servers",
 			dir + "/skills/common",
+			dir + "/services",
 			dir + "/agents",
 			dir + "/install",
 			dir + "/resources",
@@ -59,6 +60,7 @@ var newCmd = &cobra.Command{
 			dir + "/sync.sh":                syncSh,
 			dir + "/mcp/registry.json":      mcpRegistry,
 			dir + "/mcp/config.json":        mcpConfig,
+			dir + "/dns.yml":                dnsYAML,
 			dir + "/sandbox.yml":            sandboxYML,
 			dir + "/os.sh":                  osSh,
 			dir + "/os/darwin.sh":           darwinDefaults,
@@ -66,13 +68,14 @@ var newCmd = &cobra.Command{
 			dir + "/git/gitconfig":          gitconfigTemplate,
 			dir + "/ssh/config":             sshConfigTemplate,
 			dir + "/skills/common/.gitkeep": "",
+			dir + "/services/.gitkeep":      "",
 			dir + "/bin/.gitkeep":           "",
 			dir + "/editor/.gitkeep":        "",
 			dir + "/terminal/.gitkeep":      "",
 			dir + "/agents/.gitkeep":        "",
 			dir + "/install/.gitkeep":       "",
-			dir + "/fleet/dev.yml":           fleetDevYML,
-			dir + "/fleet/prod.yml":          fleetProdYML,
+			dir + "/fleet/dev.yml":          fleetDevYML,
+			dir + "/fleet/prod.yml":         fleetProdYML,
 		}
 		for path, content := range files {
 			if err := os.WriteFile(path, []byte(content), 0644); err != nil {
@@ -120,10 +123,8 @@ hardening:
   fail2ban: true
 
 secrets:
-  backend: infisical
-  host: "http://localhost:8080"
-  project: "mainframe"
-  environment: "dev"
+  backend: local
+  agent_store: managed
 
 packages: packages.conf
 runtimes: runtimes.conf
@@ -136,6 +137,8 @@ dev:
   ssh: ssh/
   bin: bin/
   skills: skills/
+  services: services/
+  dns: dns.yml
   mcp:
     registry: mcp/registry.json
     config: mcp/config.json
@@ -449,3 +452,10 @@ machines: []
 # Add machines with: mf fleet add prod <name> --host <host> --os <os>
 # Or edit this file directly.
 `
+const dnsYAML = `# DNS resolver settings. No interfaces configured by default.
+# interfaces:
+#   eth0:
+#     os: linux
+#     servers: [1.1.1.1, 8.8.8.8]   # your own resolvers
+#     domains: ["~."]
+#     default_route: true`

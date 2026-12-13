@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -32,6 +33,24 @@ func secretValue(name string) []byte {
 		return nil
 	}
 	return bytes.TrimRight(out, "\r\n")
+}
+
+func perMachineSSHKeyExists(home string) bool {
+	matches, err := filepath.Glob(filepath.Join(home, ".ssh", "id_ed25519_*"))
+	return err == nil && len(matches) > 0
+}
+
+func verifyGitCredentialHelper() bool {
+	cmd := exec.Command("git", "credential", "fill")
+	cmd.Stdin = strings.NewReader("protocol=https\nhost=github.com\n\n")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Run(); err != nil {
+		return false
+	}
+	return strings.Contains(out.String(), "username=") && strings.Contains(out.String(), "password=")
 }
 
 // applyAuth makes GitHub/SSH/git authentication a machine dependency, like any
@@ -70,7 +89,7 @@ func applyAuth(dryRun bool) {
 				fmt.Println("  Removed dangling known_hosts symlink")
 			}
 		}
-		if cfg.Auth.SSHKeySecret != "" {
+		if cfg.Auth.SSHKeySecret != "" && !perMachineSSHKeyExists(home) {
 			keyPath := filepath.Join(sshDir, "id_ed25519")
 			if _, err := os.Stat(keyPath); os.IsNotExist(err) {
 				if value := secretValue(cfg.Auth.SSHKeySecret); len(value) > 0 {
@@ -83,6 +102,8 @@ func applyAuth(dryRun bool) {
 			} else {
 				fmt.Println("  ~/.ssh/id_ed25519 already exists")
 			}
+		} else if cfg.Auth.SSHKeySecret != "" {
+			fmt.Println("  per-machine SSH key present; shared secret key left untouched")
 		}
 		if len(cfg.Auth.KnownHosts) > 0 {
 			f, err := os.OpenFile(knownHosts, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
@@ -120,8 +141,7 @@ func applyAuth(dryRun bool) {
 				if err := cmd.Run(); err != nil {
 					fmt.Printf("  gh auth login: %v\n", err)
 				} else {
-					exec.Command("gh", "auth", "setup-git").Run()
-					fmt.Println("  gh authenticated; git helper configured")
+					fmt.Println("  gh authenticated; portable git helper comes from shared dotfiles config")
 				}
 			} else {
 				fmt.Printf("  No value for %s; gh needs interactive login\n", cfg.Auth.GitHubTokenSecret)
@@ -136,6 +156,11 @@ func applyAuth(dryRun bool) {
 		if _, err := exec.LookPath("gh"); err == nil {
 			status, _ := exec.Command("gh", "auth", "status").CombinedOutput()
 			fmt.Printf("  gh: %s\n", bytes.TrimSpace(status))
+		}
+		if verifyGitCredentialHelper() {
+			fmt.Println("  git HTTPS helper: OK")
+		} else {
+			fmt.Println("  git HTTPS helper: FAIL (check portable helper in git/gitconfig)")
 		}
 	}
 }

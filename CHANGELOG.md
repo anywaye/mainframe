@@ -1,3 +1,9 @@
+## [0.21.28] - 2026-12-14
+
+### Fixed
+- earlyoom now avoids fail2ban, systemd-logind, systemd-timesyncd and caddy, so a memory spike cannot leave the host without security or time sync.
+- fail2ban gets an OOMScoreAdjust=-1000 and Restart=on-failure drop-in to recover if killed.
+
 ## [0.21.27] - 2026-12-14
 
 ### Added

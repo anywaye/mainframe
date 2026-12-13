@@ -187,9 +187,15 @@ func ensureGitHubKey(pubPath, token, title string) error {
 	return addCmd.Run()
 }
 
+func sshVerificationOK(output, githubUser string) bool {
+	return strings.Contains(output, "Hi "+githubUser+"!")
+}
+
 func verifyGitSetup(githubUser string) error {
-	out, err := exec.Command("ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "git@github.com").CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "Hi "+githubUser+"!") {
+	// GitHub returns exit status 1 for a successful -T probe (no shell access),
+	// so the greeting in the output is the authoritative success signal.
+	out, _ := exec.Command("ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "git@github.com").CombinedOutput()
+	if !sshVerificationOK(string(out), githubUser) {
 		return fmt.Errorf("GitHub SSH verification failed: %s", strings.TrimSpace(string(out)))
 	}
 	fmt.Println("GitHub SSH: OK")

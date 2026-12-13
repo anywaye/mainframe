@@ -1,3 +1,8 @@
+## [0.21.23] - 2026-12-13
+
+### Fixed
+- Agent secret store project ID is written to a local file and referenced with {file:...}; no literal IDs in agent config.
+
 ## [0.21.22] - 2026-12-13
 
 ### Fixed

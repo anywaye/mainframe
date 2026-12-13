@@ -33,10 +33,10 @@ func localSecretsDir() string {
 	return dir
 }
 
-func ageKeyPath() string  { return filepath.Join(localSecretsDir(), "age-key.txt") }
-func agePubPath() string  { return filepath.Join(localSecretsDir(), "age-key.pub") }
+func ageKeyPath() string     { return filepath.Join(localSecretsDir(), "age-key.txt") }
+func agePubPath() string     { return filepath.Join(localSecretsDir(), "age-key.pub") }
 func secretsAgePath() string { return filepath.Join(localSecretsDir(), "secrets.age") }
-func peersPath() string   { return filepath.Join(localSecretsDir(), "peers.json") }
+func peersPath() string      { return filepath.Join(localSecretsDir(), "peers.json") }
 
 // --- Peer config ---
 
@@ -644,7 +644,7 @@ var secretsSetupInfisicalCmd = &cobra.Command{
 		// Wait for healthy
 		for i := 0; i < 30; i++ {
 			time.Sleep(2 * time.Second)
-			if out, err := exec.Command("curl", "-sf", "http://localhost:8080/api/status").Output(); err == nil && len(out) > 0 {
+			if out, err := exec.Command("curl", "-sf", "http://localhost:8090/api/status").Output(); err == nil && len(out) > 0 {
 				fmt.Println("Infisical is ready.")
 				break
 			}
@@ -669,7 +669,7 @@ var secretsSetupInfisicalCmd = &cobra.Command{
 
 		// Bootstrap (ignore if already bootstrapped); capture org id
 		orgID := ""
-		bsOut, _ := exec.Command("infisical", "bootstrap", "--domain", "http://localhost:8080", "--email", "kaka@anywaye.com", "--password", adminPass, "--organization", "mainframe", "--ignore-if-bootstrapped", "--output", "json").Output()
+		bsOut, _ := exec.Command("infisical", "bootstrap", "--domain", "http://localhost:8090", "--email", "kaka@anywaye.com", "--password", adminPass, "--organization", "mainframe", "--ignore-if-bootstrapped", "--output", "json").Output()
 		// parse org id from JSON
 		var bsData map[string]interface{}
 		if json.Unmarshal(bsOut, &bsData) == nil {
@@ -700,7 +700,7 @@ var secretsSetupInfisicalCmd = &cobra.Command{
 		// Login (skip if already logged in)
 		if out, err := exec.Command("infisical", "sm", "projects", "get").Output(); err != nil || len(out) == 0 {
 			if orgID != "" {
-				exec.Command("infisical", "login", "--domain", "http://localhost:8080", "--email", "kaka@anywaye.com", "--password", adminPass, "--organization-id", orgID).Run()
+				exec.Command("infisical", "login", "--domain", "http://localhost:8090", "--email", "kaka@anywaye.com", "--password", adminPass, "--organization-id", orgID).Run()
 			}
 		}
 
@@ -750,8 +750,13 @@ var secretsSetupInfisicalCmd = &cobra.Command{
 		// Store per-machine env file
 		envPath := filepath.Join(home, ".config", "mainframe", "infisical.env")
 		os.MkdirAll(filepath.Dir(envPath), 0755)
-		envContent := "INFISICAL_HOST_URL=http://localhost:8080\nINFISICAL_TOKEN=" + token + "\nINFISICAL_PROJECT_ID=" + projectID + "\nINFISICAL_AUTH_METHOD=access-token\n"
+		envContent := "INFISICAL_HOST_URL=http://localhost:8090\nINFISICAL_TOKEN=" + token + "\nINFISICAL_PROJECT_ID=" + projectID + "\nINFISICAL_AUTH_METHOD=access-token\n"
 		os.WriteFile(envPath, []byte(envContent), 0600)
+
+		// Materialized token file: agent configs reference this path, never the value.
+		tokenDir := filepath.Join(home, ".config", "secrets")
+		os.MkdirAll(tokenDir, 0700)
+		os.WriteFile(filepath.Join(tokenDir, "INFISICAL_AGENT_TOKEN"), []byte(token), 0600)
 
 		// Wire infisical MCP into ~/.zcode/cli/config.json
 		configPath := filepath.Join(home, ".zcode", "cli", "config.json")
@@ -771,10 +776,10 @@ var secretsSetupInfisicalCmd = &cobra.Command{
 					"command": "npx",
 					"args":    []interface{}{"-y", "@infisical/mcp"},
 					"env": map[string]interface{}{
-						"INFISICAL_HOST_URL":                 "http://localhost:8080",
-						"INFISICAL_TOKEN":                    token,
-						"INFISICAL_AUTH_METHOD":              "access-token",
-						"INFISICAL_PROJECT_ID":               projectID,
+						"INFISICAL_HOST_URL":    "http://localhost:8090",
+						"INFISICAL_TOKEN":       "{file:~/.config/secrets/INFISICAL_AGENT_TOKEN}",
+						"INFISICAL_AUTH_METHOD": "access-token",
+						"INFISICAL_PROJECT_ID":  projectID,
 					},
 				}
 				if out, err := json.MarshalIndent(cfg, "", "  "); err == nil {
@@ -784,7 +789,7 @@ var secretsSetupInfisicalCmd = &cobra.Command{
 		}
 
 		fmt.Println("Infisical setup complete.")
-		fmt.Println("  UI: http://localhost:8080")
+		fmt.Println("  UI: http://localhost:8090")
 		fmt.Println("  Secrets pushed. Agents can read via infisical MCP.")
 		return nil
 	},
@@ -796,6 +801,7 @@ var secretsPushInfisicalCmd = &cobra.Command{
 	Use:   "push-infisical",
 	Short: "Sync local secrets to local Infisical instance (for agent brokering)",
 	RunE: func(cmd *cobra.Command, args []string) error {
+		home, _ := os.UserHomeDir()
 		// Check if infisical is available
 		if _, err := exec.LookPath("infisical"); err != nil {
 			fmt.Println("Infisical not installed. Skipping.")
@@ -808,8 +814,17 @@ var secretsPushInfisicalCmd = &cobra.Command{
 			return err
 		}
 
-		host := "http://localhost:8080"
+		host := "http://localhost:8090"
 		projectID := os.Getenv("INFISICAL_PROJECT_ID")
+		if projectID == "" {
+			if data, err := os.ReadFile(filepath.Join(home, ".config", "mainframe", "infisical.env")); err == nil {
+				for _, line := range strings.Split(string(data), "\n") {
+					if strings.HasPrefix(line, "INFISICAL_PROJECT_ID=") {
+						projectID = strings.TrimSpace(strings.TrimPrefix(line, "INFISICAL_PROJECT_ID="))
+					}
+				}
+			}
+		}
 		if projectID == "" {
 			fmt.Println("INFISICAL_PROJECT_ID not set. Skipping.")
 			return nil
@@ -1089,6 +1104,8 @@ func init() {
 	secretsCmd.AddCommand(secretsMergeFromCmd)
 	secretsCmd.AddCommand(secretsPeersCmd)
 	secretsCmd.AddCommand(secretsPubKeyCmd)
+	secretsSetupInfisicalCmd.Hidden = true
+	secretsPushInfisicalCmd.Hidden = true
 	secretsCmd.AddCommand(secretsSetupInfisicalCmd)
 	secretsCmd.AddCommand(secretsPushInfisicalCmd)
 	secretsCmd.AddCommand(personalSetupCmd)

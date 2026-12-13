@@ -1,3 +1,11 @@
+## [0.21.20] - 2026-12-13
+
+### Added
+- Vendor-neutral agent secret store: secrets.agent_store: managed in config and mf secrets provision / mf secrets publish. The current driver is hidden behind the generic API; no vendor names are needed in user config or commands.
+- mf apply secrets provisions and publishes secrets to the local agent store when configured.
+- Agent configs receive secret references as {file:...} paths, never literal tokens.
+- mf new and mf capture templates use generic secret-store settings.
+
 ## [0.21.19] - 2026-12-08
 
 ### Added

@@ -162,6 +162,17 @@ func applySecrets(dryRun bool) {
 
 	cfg := loadPeers()
 	fmt.Printf("  Peers: %d configured\n", len(cfg.Peers))
+
+	if agentStoreEnabled(".") {
+		fmt.Println("  Agent secret store: managed (provisioning and publishing)")
+		if err := provisionAgentStore(); err != nil {
+			fmt.Printf("  Warning: provision agent store: %v\n", err)
+			return
+		}
+		if err := publishAgentStore(); err != nil {
+			fmt.Printf("  Warning: publish to agent store: %v\n", err)
+		}
+	}
 }
 
 // applyGPGKeys fetches GPG keys from password manager and configures git signing.

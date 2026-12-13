@@ -293,8 +293,11 @@ func runGitSetup() error {
 	target := configPath
 	if info, err := os.Lstat(configPath); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		target = filepath.Join(sshDir, "config.mainframe")
-		fmt.Printf("WARNING: %s is a symlink into dotfiles; writing managed block to %s instead\n", configPath, target)
-		fmt.Printf("Add 'Include config.mainframe' to %s to use the per-machine key.\n", configPath)
+		data, _ := os.ReadFile(configPath)
+		if !strings.Contains(string(data), "Include config.mainframe") {
+			fmt.Printf("WARNING: %s is a symlink into dotfiles; writing managed block to %s instead\n", configPath, target)
+			fmt.Printf("Add 'Include config.mainframe' to %s to use the per-machine key.\n", configPath)
+		}
 	}
 	if err := manageSSHConfig(target, keyPath); err != nil {
 		return err

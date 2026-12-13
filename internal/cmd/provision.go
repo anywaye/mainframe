@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -13,11 +14,11 @@ import (
 )
 
 var (
-	provisionMode     string
-	provisionProject  string
-	allowDBFrom       string
-	provisionDryRun   bool
-	provisionForce    bool
+	provisionMode    string
+	provisionProject string
+	allowDBFrom      string
+	provisionDryRun  bool
+	provisionForce   bool
 )
 
 var provisionCmd = &cobra.Command{
@@ -373,43 +374,91 @@ func runScriptWithArgs(relPath string, args ...string) error {
 	}
 }
 
-func ensureAssets() string {
-	tmpDir := "/tmp/mainframe-assets"
-	if data, err := os.ReadFile(tmpDir + "/.version"); err == nil && strings.TrimSpace(string(data)) == version {
-		return tmpDir
+// assetCacheDir is per-user: root and a regular user must never fight over
+// the same tree. A root-owned cache previously broke `mf harden` for ubuntu.
+func assetCacheDir(uid int) string {
+	return filepath.Join(os.TempDir(), fmt.Sprintf("mainframe-assets-%d", uid))
+}
+
+func assetCacheValid(dir string) bool {
+	data, err := os.ReadFile(filepath.Join(dir, ".version"))
+	if err != nil || strings.TrimSpace(string(data)) != version {
+		return false
 	}
-	// The binary's embedded assets change between releases. Never keep serving a
-	// previous release's harden/provision scripts after 'mf update'.
-	os.RemoveAll(tmpDir)
-	os.MkdirAll(tmpDir, 0755)
-	assets.Walk(".", func(path string, d fs.DirEntry, err error) error {
+	_, err = os.Stat(filepath.Join(dir, ".complete"))
+	return err == nil
+}
+
+func extractAssetsTo(dir string) error {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	var firstErr error
+	err := assets.Walk(".", func(path string, d fs.DirEntry, err error) error {
 		if path == "." || err != nil {
 			return nil
 		}
+		target := filepath.Join(dir, path)
 		if d.IsDir() {
-			os.MkdirAll(tmpDir+"/"+path, 0755)
+			if e := os.MkdirAll(target, 0700); e != nil && firstErr == nil {
+				firstErr = e
+			}
 			return nil
 		}
-		data, _ := assets.ReadFile(path)
-		dir := path
-		if i := len(dir) - 1; i >= 0 {
-			for i >= 0 && dir[i] != '/' {
-				i--
+		if e := os.MkdirAll(filepath.Dir(target), 0700); e != nil {
+			if firstErr == nil {
+				firstErr = e
 			}
-			if i >= 0 {
-				dir = dir[:i]
-			} else {
-				dir = ""
+			return nil
+		}
+		data, e := assets.ReadFile(path)
+		if e != nil {
+			if firstErr == nil {
+				firstErr = e
 			}
+			return nil
 		}
-		if dir != "" {
-			os.MkdirAll(tmpDir+"/"+dir, 0755)
+		if e := os.WriteFile(target, data, 0600); e != nil && firstErr == nil {
+			firstErr = e
 		}
-		os.WriteFile(tmpDir+"/"+path, data, 0644)
 		return nil
 	})
-	os.WriteFile(tmpDir+"/.version", []byte(version), 0644)
-	return tmpDir
+	if err != nil {
+		return err
+	}
+	return firstErr
+}
+
+func ensureAssets() string {
+	dir := assetCacheDir(os.Getuid())
+	if assetCacheValid(dir) {
+		return dir
+	}
+	// A matching .version alone is not proof of a complete extraction. Reset
+	// the tree and never return a path that may be missing scripts.
+	if err := os.RemoveAll(dir); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: cannot reset asset cache %s: %v\n", dir, err)
+		home, _ := os.UserHomeDir()
+		if home == "" {
+			return ""
+		}
+		dir = filepath.Join(home, ".cache", "mainframe", "assets")
+	}
+	if err := extractAssetsTo(dir); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: cannot extract mainframe assets: %v\n", err)
+		return ""
+	}
+	// .complete is the commit marker: write it before .version so a crash can
+	// never leave a cache that looks current but is missing files.
+	if err := os.WriteFile(filepath.Join(dir, ".complete"), []byte("ok"), 0600); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: cannot mark asset cache complete: %v\n", err)
+		return ""
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".version"), []byte(version), 0600); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: cannot stamp asset cache version: %v\n", err)
+		return ""
+	}
+	return dir
 }
 
 func findAsset(relPath string) string {

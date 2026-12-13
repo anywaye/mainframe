@@ -1,3 +1,8 @@
+## [0.21.24] - 2026-12-13
+
+### Fixed
+- Agent store bootstrap now reads JSON from stdout and parses the org id from the bootstrap token.
+
 ## [0.21.23] - 2026-12-13
 
 ### Fixed

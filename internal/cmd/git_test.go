@@ -20,6 +20,16 @@ func TestSanitizeHost(t *testing.T) {
 	}
 }
 
+func TestSSHVerificationOK(t *testing.T) {
+	output := "Hi kaka-ruto! You've successfully authenticated, but GitHub does not provide shell access.\n"
+	if !sshVerificationOK(output, "kaka-ruto") {
+		t.Fatal("expected successful verification despite nonzero ssh exit status")
+	}
+	if sshVerificationOK(output, "someone-else") {
+		t.Fatal("expected verification to fail for a different user")
+	}
+}
+
 func TestManageSSHConfigIdempotent(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config")

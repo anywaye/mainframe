@@ -1,3 +1,8 @@
+## [0.21.21] - 2026-12-13
+
+### Fixed
+- Local agent secret store now binds to 127.0.0.1 only, not all interfaces.
+
 ## [0.21.20] - 2026-12-13
 
 ### Added

@@ -118,6 +118,8 @@ func manageSSHConfig(path, keyPath string) error {
 	data, _ := os.ReadFile(path)
 	text := string(data)
 	block := sshBlockBegin + "\nHost github.com\n    User git\n    IdentityFile " + keyPath + "\n    IdentitiesOnly yes\n" + sshBlockEnd + "\n"
+	// SSH uses the first obtained value for each parameter, so the managed
+	// block must come before any existing Host github.com stanza.
 	start := strings.Index(text, sshBlockBegin)
 	if start >= 0 {
 		endRel := strings.Index(text[start:], sshBlockEnd)
@@ -126,19 +128,12 @@ func manageSSHConfig(path, keyPath string) error {
 			for end < len(text) && (text[end] == '\n' || text[end] == '\r') {
 				end++
 			}
-			text = text[:start] + block + text[end:]
+			text = text[:start] + text[end:]
 		} else {
-			text = text[:start] + block
+			text = text[:start]
 		}
-	} else {
-		if text != "" && !strings.HasSuffix(text, "\n") {
-			text += "\n"
-		}
-		if text != "" {
-			text += "\n"
-		}
-		text += block
 	}
+	text = block + text
 	return os.WriteFile(path, []byte(text), 0600)
 }
 

@@ -56,4 +56,7 @@ func TestManageSSHConfigIdempotent(t *testing.T) {
 	if !strings.Contains(text, "IdentityFile /home/u/.ssh/id_ed25519_test") {
 		t.Error("managed block is missing IdentityFile")
 	}
+	if strings.Index(text, sshBlockBegin) > strings.Index(text, "Host other") {
+		t.Error("managed block must precede existing Host stanzas")
+	}
 }

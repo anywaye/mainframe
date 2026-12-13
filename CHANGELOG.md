@@ -1,3 +1,14 @@
+## [0.21.27] - 2026-12-14
+
+### Added
+- mf git setup: one-command per-machine GitHub SSH onboarding - per-machine key generation, known_hosts, public-key registration, and SSH/HTTPS verification.
+
+### Fixed
+- Shared git config uses a PATH-resolved gh credential helper; mf apply no longer writes absolute helper paths via gh auth setup-git.
+- mf doctor checks credential-helper portability and GitHub SSH setup.
+- Managed SSH block is placed first so the per-machine key takes precedence over legacy shared keys.
+- GitHub ssh -T verification accepts the success greeting despite exit status 1.
+
 ## [0.21.26] - 2026-12-13
 
 ### Fixed

@@ -25,11 +25,21 @@ fi
 if command -v earlyoom >/dev/null 2>&1; then
   # Configure earlyoom to avoid killing critical services
   cat > /etc/default/earlyoom << 'EOF'
-EARLYOOM_ARGS="-r 60 --avoid '(^|/)(init|sshd|tailscaled|dockerd|containerd)$'"
+EARLYOOM_ARGS="-r 60 --avoid '(^|/)(init|sshd|tailscaled|dockerd|containerd|fail2ban-server|systemd-logind|systemd-timesyncd|caddy)$'"
 EOF
   systemctl restart earlyoom 2>/dev/null || true
   systemctl enable --now earlyoom 2>/dev/null || true
-  echo "[crash-prevention] earlyoom enabled (avoids sshd, tailscaled, docker)"
+  echo "[crash-prevention] earlyoom enabled (avoids sshd, tailscaled, docker, fail2ban, logind, timesyncd, caddy)"
+fi
+
+# --- 2b. Recover security/time services an OOM event still manages to kill ---
+# earlyoom now avoids them and they get a low OOM score, but the kernel OOM
+# killer is still the last resort. fail2ban must never stay dead after a kill.
+if systemctl list-unit-files fail2ban.service >/dev/null 2>&1; then
+  mkdir -p /etc/systemd/system/fail2ban.service.d 2>/dev/null || true
+  printf '[Service]\nOOMScoreAdjust=-1000\nRestart=on-failure\nRestartSec=10\n' > /etc/systemd/system/fail2ban.service.d/10-mainframe.conf
+  systemctl daemon-reload 2>/dev/null || true
+  echo "[crash-prevention] fail2ban OOM protection and restart-on-failure enabled"
 fi
 
 # --- 3. Docker cleanup cron ---

@@ -756,15 +756,13 @@ var secretsSetupInfisicalCmd = &cobra.Command{
 			token = strings.TrimSpace(string(tokOut))
 		}
 
-		// Push mf secrets
+		// Publish canonical secrets to the local store through the generic
+		// API; the vendor driver stays an internal implementation detail.
 		if projectID != "" {
 			os.Setenv("INFISICAL_PROJECT_ID", projectID)
-			// call push-infisical logic by running the command
-			pushCmd := exec.Command("mf", "secrets", "push-infisical")
-			pushCmd.Env = append(os.Environ(), "INFISICAL_PROJECT_ID="+projectID)
-			pushCmd.Stdout = os.Stdout
-			pushCmd.Stderr = os.Stderr
-			pushCmd.Run()
+			if err := publishAgentStore(); err != nil {
+				fmt.Fprintf(os.Stderr, "warning: could not publish secrets: %v\n", err)
+			}
 		}
 
 		// Store per-machine env file
@@ -1004,7 +1002,8 @@ Commands:
   sync          Push secrets to peers (--from to pull)
   peers         Manage peer machines
   pubkey        Show this machine's public key
-  push-infisical Sync local secrets to Infisical (for agent brokering)
+  provision    Provision the local agent secret store
+  publish      Publish secrets to the local agent store
 
 Personal mode (--mode=personal): Bitwarden for human secrets (web logins, etc.)
 `,
@@ -1136,10 +1135,6 @@ func init() {
 	secretsCmd.AddCommand(secretsMergeFromCmd)
 	secretsCmd.AddCommand(secretsPeersCmd)
 	secretsCmd.AddCommand(secretsPubKeyCmd)
-	secretsSetupInfisicalCmd.Hidden = true
-	secretsPushInfisicalCmd.Hidden = true
-	secretsCmd.AddCommand(secretsSetupInfisicalCmd)
-	secretsCmd.AddCommand(secretsPushInfisicalCmd)
 	secretsCmd.AddCommand(personalSetupCmd)
 	secretsCmd.AddCommand(personalStatusCmd)
 	secretsCmd.AddCommand(personalUnlockCmd)

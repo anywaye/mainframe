@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,6 +20,15 @@ func TestAgentStoreEnabled(t *testing.T) {
 	}
 	if agentStoreEnabled(dir) {
 		t.Fatal("agent store enabled without config")
+	}
+}
+
+func TestAgentStorePortIsUsedConsistently(t *testing.T) {
+	if want := fmt.Sprintf("http://localhost:%d", agentStorePort); agentStoreURL() != want {
+		t.Fatalf("agentStoreURL() = %q, want %q", agentStoreURL(), want)
+	}
+	if want := fmt.Sprintf("127.0.0.1:%d:8080", agentStorePort); agentStorePortMapping() != want {
+		t.Fatalf("agentStorePortMapping() = %q, want %q", agentStorePortMapping(), want)
 	}
 }
 

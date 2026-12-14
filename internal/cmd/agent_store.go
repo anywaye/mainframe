@@ -14,6 +14,17 @@ import (
 // `secrets.agent_store: managed`; mainframe decides which driver provides it.
 const agentStorePort = 8090
 
+// agentStoreURL is the base URL of the local agent secret store.
+func agentStoreURL() string {
+	return fmt.Sprintf("http://localhost:%d", agentStorePort)
+}
+
+// agentStorePortMapping is the host-to-container port mapping used by the
+// local store's compose file.
+func agentStorePortMapping() string {
+	return fmt.Sprintf("127.0.0.1:%d:8080", agentStorePort)
+}
+
 type agentStoreConfig struct {
 	Secrets struct {
 		AgentStore string `yaml:"agent_store"`
@@ -62,5 +73,4 @@ var secretsPublishCmd = &cobra.Command{
 func init() {
 	secretsCmd.AddCommand(secretsProvisionCmd)
 	secretsCmd.AddCommand(secretsPublishCmd)
-	fmt.Sprint(agentStorePort) // keep the port constant visible to tools/tests
 }

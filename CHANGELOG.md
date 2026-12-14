@@ -1,3 +1,9 @@
+## [0.21.31] - 2026-12-14
+
+### Added
+- `mf secrets set KEY --file PATH` / `--stdin` reads secret values without putting them in argv; refuses files wider than 0600.
+- `mf doctor --parity` compares MCP sets, CLI versions, service units and secret files against a reachable fleet peer, read-only.
+
 ## [0.21.30] - 2026-12-14
 
 ### Changed

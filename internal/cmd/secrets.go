@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -194,28 +195,144 @@ var secretsInitCmd = &cobra.Command{
 
 // --- set ---
 
+var (
+	secretsSetFile  string
+	secretsSetStdin bool
+)
+
+// secretValueFromFile reads a secret value from path and refuses inputs that
+// are already exposed on disk. A file wider than 0600 grants group/world
+// access to the secret before it ever reaches the encrypted store, so this is
+// a hard error rather than a warning: a missed warning would leave the secret
+// readable by other users. Files narrower than 0600 (e.g. 0400) are accepted.
+func secretValueFromFile(path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf("secret file %q does not exist", path)
+		}
+		return "", fmt.Errorf("cannot stat secret file %q: %w", path, err)
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("secret file %q is a directory", path)
+	}
+	perm := info.Mode().Perm()
+	if perm&^0600 != 0 {
+		return "", fmt.Errorf("secret file %q has mode %04o (wider than 0600); run 'chmod 600 %s' first", path, perm, path)
+	}
+	if perm&0400 == 0 {
+		return "", fmt.Errorf("secret file %q is not readable by its owner (mode %04o)", path, perm)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("cannot read secret file %q: %w", path, err)
+	}
+	return normalizeSecretValue(string(data), fmt.Sprintf("file %q", path))
+}
+
+// secretValueFromStdin reads a secret value from r. There is no file mode to
+// check here, but the value is still required to be non-empty and is never
+// echoed by the set command.
+func secretValueFromStdin(r io.Reader) (string, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return "", fmt.Errorf("cannot read secret from stdin: %w", err)
+	}
+	return normalizeSecretValue(string(data), "stdin")
+}
+
+// normalizeSecretValue strips a trailing newline (files and pipes conventionally
+// end with one) and rejects empty values. The raw value is never included in
+// the returned error, so it cannot leak through an error message.
+func normalizeSecretValue(raw, source string) (string, error) {
+	value := strings.TrimRight(raw, "\r\n")
+	if value == "" {
+		return "", fmt.Errorf("secret value from %s is empty", source)
+	}
+	return value, nil
+}
+
 var secretsSetCmd = &cobra.Command{
-	Use:   "set KEY=VALUE",
-	Short: "Set a secret in local store",
-	Args:  cobra.MinimumNArgs(1),
+	Use:   "set KEY=VALUE | set KEY --file PATH | set KEY --stdin",
+	Short: "Set a secret (prefer --file/--stdin; KEY=VALUE is less safe)",
+	Long: `Set a secret in the local (age-encrypted) store.
+
+Safe forms — the value never appears in shell history, argv, or command output:
+  mf secrets set KEY --file PATH   read the value from a file
+  mf secrets set KEY --stdin       read the value from stdin
+
+File requirements for --file: the file must exist, be readable by its owner,
+be non-empty, and have mode 0600 (or narrower, e.g. 0400). A mode wider than
+0600 is refused because the secret would already be exposed on disk.
+
+Legacy form (LESS SAFE — the value is visible in shell history and the process list):
+  mf secrets set KEY=VALUE
+`,
+	Args: func(cmd *cobra.Command, args []string) error {
+		if secretsSetFile != "" || secretsSetStdin {
+			if secretsSetFile != "" && secretsSetStdin {
+				return fmt.Errorf("--file and --stdin are mutually exclusive")
+			}
+			if len(args) != 1 {
+				return fmt.Errorf("--file/--stdin requires exactly one KEY argument")
+			}
+			if args[0] == "" {
+				return fmt.Errorf("KEY must not be empty")
+			}
+			if strings.Contains(args[0], "=") {
+				return fmt.Errorf("with --file/--stdin pass only KEY (no '='); the value comes from the file or stdin")
+			}
+			return nil
+		}
+		return cobra.MinimumNArgs(1)(cmd, args)
+	},
 	RunE: func(cmd *cobra.Command, args []string) error {
+		out := cmd.OutOrStdout()
 		secrets, err := decryptLocalSecrets()
 		if err != nil {
 			return err
 		}
-		for _, arg := range args {
-			parts := strings.SplitN(arg, "=", 2)
-			if len(parts) != 2 {
-				fmt.Printf("Invalid format: %s (expected KEY=VALUE)\n", arg)
-				continue
+
+		var keys []string
+		switch {
+		case secretsSetFile != "":
+			value, err := secretValueFromFile(secretsSetFile)
+			if err != nil {
+				return err
 			}
-			secrets[parts[0]] = parts[1]
-			fmt.Printf("Set: %s\n", parts[0])
+			secrets[args[0]] = value
+			keys = append(keys, args[0])
+		case secretsSetStdin:
+			value, err := secretValueFromStdin(cmd.InOrStdin())
+			if err != nil {
+				return err
+			}
+			secrets[args[0]] = value
+			keys = append(keys, args[0])
+		default:
+			for _, arg := range args {
+				parts := strings.SplitN(arg, "=", 2)
+				if len(parts) != 2 || parts[0] == "" {
+					// Do not echo the raw argument: for malformed input such as
+					// "=VALUE" it would print the secret itself.
+					fmt.Fprintln(out, "Invalid format: expected KEY=VALUE with a non-empty key")
+					continue
+				}
+				secrets[parts[0]] = parts[1]
+				keys = append(keys, parts[0])
+			}
+		}
+
+		if len(keys) == 0 {
+			return fmt.Errorf("no valid KEY=VALUE pairs or --file/--stdin value provided")
 		}
 		if err := encryptLocalSecrets(secrets); err != nil {
 			return err
 		}
-		fmt.Printf("Secrets saved (%d total)\n", len(secrets))
+		for _, k := range keys {
+			fmt.Fprintf(out, "Set: %s\n", k)
+		}
+		fmt.Fprintf(out, "Secrets saved (%d total)\n", len(secrets))
 		return nil
 	},
 }
@@ -622,7 +739,7 @@ var secretsSetupInfisicalCmd = &cobra.Command{
 			if out, err := exec.Command("openssl", "rand", "-hex", "32").Output(); err == nil {
 				authSecret = strings.TrimSpace(string(out))
 			}
-			composeContent := "version: \"3.8\"\nservices:\n  infisical:\n    image: infisical/infisical:latest\n    ports:\n      - \"127.0.0.1:8090:8080\"\n    environment:\n      - ENCRYPTION_KEY=" + encKey + "\n      - AUTH_SECRET=" + authSecret + "\n      - DB_CONNECTION_URI=postgres://infisical:infisical@db:5432/infisical\n      - REDIS_URL=redis://redis:6379\n    depends_on:\n      - db\n      - redis\n    restart: unless-stopped\n\n  db:\n    image: postgres:15-alpine\n    environment:\n      - POSTGRES_USER=infisical\n      - POSTGRES_PASSWORD=infisical\n      - POSTGRES_DB=infisical\n    volumes:\n      - infisical-db:/var/lib/postgresql/data\n    restart: unless-stopped\n\n  redis:\n    image: redis:7-alpine\n    restart: unless-stopped\n\nvolumes:\n  infisical-db:\n"
+			composeContent := "version: \"3.8\"\nservices:\n  infisical:\n    image: infisical/infisical:latest\n    ports:\n      - \" + agentStorePortMapping() + \"\n    environment:\n      - ENCRYPTION_KEY=" + encKey + "\n      - AUTH_SECRET=" + authSecret + "\n      - DB_CONNECTION_URI=postgres://infisical:infisical@db:5432/infisical\n      - REDIS_URL=redis://redis:6379\n    depends_on:\n      - db\n      - redis\n    restart: unless-stopped\n\n  db:\n    image: postgres:15-alpine\n    environment:\n      - POSTGRES_USER=infisical\n      - POSTGRES_PASSWORD=infisical\n      - POSTGRES_DB=infisical\n    volumes:\n      - infisical-db:/var/lib/postgresql/data\n    restart: unless-stopped\n\n  redis:\n    image: redis:7-alpine\n    restart: unless-stopped\n\nvolumes:\n  infisical-db:\n"
 			os.WriteFile(composePath, []byte(composeContent), 0644)
 			fmt.Printf("Created %s\n", composePath)
 		}
@@ -645,7 +762,7 @@ var secretsSetupInfisicalCmd = &cobra.Command{
 		// Wait for healthy
 		for i := 0; i < 30; i++ {
 			time.Sleep(2 * time.Second)
-			if out, err := exec.Command("curl", "-sf", "http://localhost:8090/api/status").Output(); err == nil && len(out) > 0 {
+			if out, err := exec.Command("curl", "-sf", agentStoreURL()+"/api/status").Output(); err == nil && len(out) > 0 {
 				fmt.Println("Infisical is ready.")
 				break
 			}
@@ -670,7 +787,7 @@ var secretsSetupInfisicalCmd = &cobra.Command{
 
 		// Bootstrap (ignore if already bootstrapped); capture org id
 		orgID := ""
-		bsOut, _ := exec.Command("infisical", "bootstrap", "--domain", "http://localhost:8090", "--email", "kaka@anywaye.com", "--password", adminPass, "--organization", "mainframe", "--ignore-if-bootstrapped", "--log-destination", "stdout", "--silent", "--output", "json").Output()
+		bsOut, _ := exec.Command("infisical", "bootstrap", "--domain", agentStoreURL(), "--email", "kaka@anywaye.com", "--password", adminPass, "--organization", "mainframe", "--ignore-if-bootstrapped", "--log-destination", "stdout", "--silent", "--output", "json").Output()
 		// parse org id from JSON
 		var bsData map[string]interface{}
 		if json.Unmarshal(bsOut, &bsData) == nil {
@@ -720,7 +837,7 @@ var secretsSetupInfisicalCmd = &cobra.Command{
 		// Login (skip if already logged in)
 		if out, err := exec.Command("infisical", "sm", "projects", "get").Output(); err != nil || len(out) == 0 {
 			if orgID != "" {
-				exec.Command("infisical", "login", "--domain", "http://localhost:8090", "--email", "kaka@anywaye.com", "--password", adminPass, "--organization-id", orgID).Run()
+				exec.Command("infisical", "login", "--domain", agentStoreURL(), "--email", "kaka@anywaye.com", "--password", adminPass, "--organization-id", orgID).Run()
 			}
 		}
 
@@ -768,7 +885,7 @@ var secretsSetupInfisicalCmd = &cobra.Command{
 		// Store per-machine env file
 		envPath := filepath.Join(home, ".config", "mainframe", "infisical.env")
 		os.MkdirAll(filepath.Dir(envPath), 0755)
-		envContent := "INFISICAL_HOST_URL=http://localhost:8090\nINFISICAL_TOKEN=" + token + "\nINFISICAL_PROJECT_ID=" + projectID + "\nINFISICAL_AUTH_METHOD=access-token\n"
+		envContent := "INFISICAL_HOST_URL=" + agentStoreURL() + "\nINFISICAL_TOKEN=" + token + "\nINFISICAL_PROJECT_ID=" + projectID + "\nINFISICAL_AUTH_METHOD=access-token\n"
 		os.WriteFile(envPath, []byte(envContent), 0600)
 
 		// Materialized token file: agent configs reference this path, never the value.
@@ -795,7 +912,7 @@ var secretsSetupInfisicalCmd = &cobra.Command{
 					"command": "npx",
 					"args":    []interface{}{"-y", "@infisical/mcp"},
 					"env": map[string]interface{}{
-						"INFISICAL_HOST_URL":    "http://localhost:8090",
+						"INFISICAL_HOST_URL":    agentStoreURL(),
 						"INFISICAL_TOKEN":       "{file:~/.config/secrets/INFISICAL_AGENT_TOKEN}",
 						"INFISICAL_AUTH_METHOD": "access-token",
 						"INFISICAL_PROJECT_ID":  projectID,
@@ -808,7 +925,7 @@ var secretsSetupInfisicalCmd = &cobra.Command{
 		}
 
 		fmt.Println("Infisical setup complete.")
-		fmt.Println("  UI: http://localhost:8090")
+		fmt.Println("  UI: " + agentStoreURL())
 		fmt.Println("  Secrets pushed. Agents can read via infisical MCP.")
 		return nil
 	},
@@ -841,7 +958,7 @@ var secretsPushInfisicalCmd = &cobra.Command{
 			return err
 		}
 
-		host := "http://localhost:8090"
+		host := agentStoreURL()
 		projectID := os.Getenv("INFISICAL_PROJECT_ID")
 		if projectID == "" {
 			if data, err := os.ReadFile(filepath.Join(home, ".config", "mainframe", "infisical.env")); err == nil {
@@ -995,7 +1112,7 @@ No hub, no single point of failure. Each machine is standalone.
 
 Commands:
   init          Generate age keypair for this machine
-  set           Set a secret (KEY=VALUE)
+  set           Set a secret (prefer: set KEY --file PATH or --stdin; KEY=VALUE is less safe)
   get           Get a secret
   list          List secret names
   delete        Delete a secret
@@ -1011,6 +1128,10 @@ Personal mode (--mode=personal): Bitwarden for human secrets (web logins, etc.)
 
 func init() {
 	secretsCmd.PersistentFlags().StringVar(&secretsMode, "mode", "machine", "Secrets mode: machine (local-first) or personal (Bitwarden)")
+
+	// Safe secret input flags
+	secretsSetCmd.Flags().StringVar(&secretsSetFile, "file", "", "Read the secret value from a file (mode 0600 or narrower)")
+	secretsSetCmd.Flags().BoolVar(&secretsSetStdin, "stdin", false, "Read the secret value from stdin")
 
 	// Sync flag
 	secretsSyncCmd.Flags().StringVar(&secretsSyncFrom, "from", "", "Pull secrets from a peer (SSH address or peer name)")

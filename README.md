@@ -281,6 +281,22 @@ On Linux this applies with `resolvectl` and installs `mainframe-dns.service`
 | `mf version` | Print version |
 | `mf update` | Check for updates |
 
+### Cross-machine parity
+
+`mf doctor --parity` compares this machine with a reachable fleet peer over SSH
+and prints only differences. It is strictly read-only and does not run the
+standard doctor checks or any fixes.
+
+| Flag | Description |
+|---|---|
+| `--peer <name\|host>` | Fleet machine name or SSH host (default: first remote machine in the fleet) |
+| `--cli <name>` | Extra CLI whose version should be compared (repeatable) |
+
+Compared: MCP server sets, registry enabled flags, configured command paths,
+CLI versions, service unit states, and the existence/mode of secret-file refs.
+Secret values are never read or printed. If the peer is unreachable the check
+is skipped without attempting a full comparison.
+
 ## OS support
 
 Multi-OS via `lib/os/<family>.sh` modules:

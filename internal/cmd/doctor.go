@@ -34,11 +34,20 @@ func credentialHelpersArePortable() (bool, []string) {
 
 var doctorFix bool
 var doctorDryRun bool
+var doctorParity bool
+var doctorPeer string
+var doctorParityCLIs []string
 
 var doctorCmd = &cobra.Command{
 	Use:   "doctor",
 	Short: "Diagnose issues and suggest fixes",
 	Run: func(cmd *cobra.Command, args []string) {
+		if doctorParity {
+			if err := runDoctorParity(doctorPeer, doctorParityCLIs); err != nil {
+				fmt.Printf("  [FAIL] parity check: %v\n", err)
+			}
+			return
+		}
 		fmt.Println("=== Mainframe Doctor ===")
 		fmt.Println()
 		issues := 0
@@ -285,5 +294,8 @@ var doctorCmd = &cobra.Command{
 func init() {
 	doctorCmd.Flags().BoolVar(&doctorFix, "fix", false, "Apply fixes for detected issues")
 	doctorCmd.Flags().BoolVar(&doctorDryRun, "dry-run", false, "Show what --fix would do without applying")
+	doctorCmd.Flags().BoolVar(&doctorParity, "parity", false, "Compare this machine with a reachable fleet peer (read-only; skips standard checks)")
+	doctorCmd.Flags().StringVar(&doctorPeer, "peer", "", "Fleet machine name or SSH host for --parity (default: first reachable remote fleet machine)")
+	doctorCmd.Flags().StringSliceVar(&doctorParityCLIs, "cli", nil, "Extra CLI to compare versions for --parity (repeatable)")
 	rootCmd.AddCommand(doctorCmd)
 }

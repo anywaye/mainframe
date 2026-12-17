@@ -1,3 +1,8 @@
+## [0.21.32] - 2026-12-17
+
+### Added
+- `mf harden swap` accepts `--swap-size` and `hardening.swap_size` in `mainframe.yml`, and adds swap idempotently instead of only creating a 2G file when missing.
+
 ## [0.21.31] - 2026-12-14
 
 ### Added

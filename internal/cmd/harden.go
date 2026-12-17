@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"time"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -15,6 +15,7 @@ import (
 var hardenSections string
 var hardenList bool
 var hardenForce bool
+var hardenSwapSize string
 var hardenSkipAudit bool
 
 var hardenCmd = &cobra.Command{
@@ -53,7 +54,7 @@ Skip the audit baseline:
 				{"journald", "Log size limits"},
 				{"unattended", "Automatic security updates"},
 				{"needrestart", "Service restart on library updates"},
-				{"swap", "Create swap file if missing"},
+				{"swap", "Ensure at least HARDEN_SWAP_SIZE of swap (default 2G)"},
 				{"etckeeper", "Git tracking of /etc changes"},
 				{"deadman", "Deadman switch for safe changes"},
 				{"fail2ban", "Intrusion prevention (auto-ban)"},
@@ -82,6 +83,13 @@ Skip the audit baseline:
 		}
 		if hardenForce {
 			c.Env = append(c.Env, "FORCE_SSH=true")
+		}
+		swapSize := hardenSwapSize
+		if swapSize == "" {
+			swapSize = configSwapSize()
+		}
+		if swapSize != "" {
+			c.Env = append(c.Env, "HARDEN_SWAP_SIZE="+swapSize)
 		}
 
 		if jsonMode {
@@ -121,6 +129,7 @@ func init() {
 	hardenCmd.Flags().StringVar(&hardenSections, "sections", "", "Comma-separated sections to run (or pass as args)")
 	hardenCmd.Flags().BoolVar(&hardenList, "list", false, "List available sections")
 	hardenCmd.Flags().BoolVar(&hardenForce, "force", false, "Force SSH hardening even if existing config found")
+	hardenCmd.Flags().StringVar(&hardenSwapSize, "swap-size", "", "Total swap target, e.g. 4G (defaults to hardening.swap_size in mainframe.yml or 2G)")
 	hardenCmd.Flags().BoolVar(&hardenSkipAudit, "skip-audit", false, "Skip the Lynis audit (faster)")
 	rootCmd.AddCommand(hardenCmd)
 }

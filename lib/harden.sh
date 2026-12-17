@@ -418,7 +418,9 @@ if should_run "swap" && [ "$HARDEN_SWAP" = "true" ]; then
     current_bytes=$(swap_current_bytes)
     current_mib=$(( current_bytes / 1048576 ))
     target_mib=$(( (target_bytes + 1048575) / 1048576 ))
-    if [ "$current_mib" -ge "$target_mib" ]; then
+    # Each swapfile loses ~4 KiB to metadata, so several files can land a few MiB
+    # short of the nominal target. Allow 2 MiB of slack to avoid needless churn.
+    if [ "$current_mib" -ge $(( target_mib - 2 )) ]; then
       echo "[harden] Swap already sufficient: ${current_mib} MiB >= ${target_mib} MiB"
     else
       needed=$(( (target_mib - current_mib) * 1048576 ))

@@ -1,3 +1,8 @@
+## [0.21.33] - 2026-12-17
+
+### Fixed
+- Swap sizing tolerates the few MiB lost to per-swapfile metadata, so a 4G target made of two 2G files is not repeatedly recreated.
+
 ## [0.21.32] - 2026-12-17
 
 ### Added

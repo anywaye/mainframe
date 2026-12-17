@@ -30,6 +30,7 @@ HARDEN_APPARMOR="${HARDEN_APPARMOR:-true}"
 HARDEN_UNATTENDED="${HARDEN_UNATTENDED:-true}"
 HARDEN_NEEDRESTART="${HARDEN_NEEDRESTART:-true}"
 HARDEN_SWAP="${HARDEN_SWAP:-true}"
+HARDEN_SWAP_SIZE="${HARDEN_SWAP_SIZE:-2G}"
 HARDEN_JOURNALD="${HARDEN_JOURNALD:-true}"
 HARDEN_ETCKEEPER="${HARDEN_ETCKEEPER:-true}"
 HARDEN_DEADMAN="${HARDEN_DEADMAN:-true}"
@@ -387,12 +388,66 @@ if should_run "needrestart" && [ "$HARDEN_NEEDRESTART" = "true" ]; then
 fi
 
 # 6. Swap
+# Ensure at least HARDEN_SWAP_SIZE of swap. Existing swap is never resized live;
+# an additional swapfile is created when more space is needed.
+swap_target_bytes() {
+  local value="${1}"
+  local number suffix
+  case "$value" in
+    ''|*[!0-9GgMm]*) return 1 ;;
+    *[Gg]) number="${value%[Gg]}"; suffix=G ;;
+    *[Mm]) number="${value%[Mm]}"; suffix=M ;;
+    *) number="$value"; suffix=G ;;
+  esac
+  case "$suffix" in
+    G) echo $(( number * 1024 * 1024 * 1024 )) ;;
+    M) echo $(( number * 1024 * 1024 )) ;;
+  esac
+}
+
+swap_current_bytes() {
+  swapon --show=SIZE --bytes 2>/dev/null | awk '{total += $1} END {print total + 0}'
+}
+
 if should_run "swap" && [ "$HARDEN_SWAP" = "true" ]; then
-  if [ ! -f /swapfile ]; then
-    echo "[harden] Creating 2GB swap file..."
-    fallocate -l 2G /swapfile 2>/dev/null && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile && echo '/swapfile none swap sw 0 0' >> /etc/fstab || echo "[harden] Swap creation skipped (non-Linux?)"
+  target_bytes=$(swap_target_bytes "$HARDEN_SWAP_SIZE" 2>/dev/null || true)
+  if [ -z "$target_bytes" ]; then
+    echo "[harden] Invalid HARDEN_SWAP_SIZE '$HARDEN_SWAP_SIZE' (use e.g. 4G or 512M)" >&2
+    HARDEN_ERRORS=$((HARDEN_ERRORS + 1))
   else
-    echo "[harden] Swap already exists"
+    current_bytes=$(swap_current_bytes)
+    current_mib=$(( current_bytes / 1048576 ))
+    target_mib=$(( (target_bytes + 1048575) / 1048576 ))
+    if [ "$current_mib" -ge "$target_mib" ]; then
+      echo "[harden] Swap already sufficient: ${current_mib} MiB >= ${target_mib} MiB"
+    else
+      needed=$(( (target_mib - current_mib) * 1048576 ))
+      if [ -f /swapfile ]; then
+        swap_path=/swapfile2
+      else
+        swap_path=/swapfile
+        needed=$(( target_mib * 1048576 ))
+      fi
+      if [ -e "$swap_path" ]; then
+        swapoff "$swap_path" 2>/dev/null || true
+        rm -f "$swap_path"
+      fi
+      size_mib=$(( (needed + 1048575) / 1048576 ))
+      if [ $(( size_mib % 1024 )) -eq 0 ]; then
+        size="$(( size_mib / 1024 ))G"
+      else
+        size="${size_mib}M"
+      fi
+      echo "[harden] Creating ${size} swap at ${swap_path} (target ${HARDEN_SWAP_SIZE})..."
+      if fallocate -l "$size" "$swap_path" 2>/dev/null && chmod 600 "$swap_path" && mkswap "$swap_path" && swapon "$swap_path"; then
+        if ! grep -q "^${swap_path} " /etc/fstab; then
+          echo "${swap_path} none swap sw 0 0" >> /etc/fstab
+        fi
+      else
+        echo "[harden] Swap creation failed for ${swap_path}" >&2
+        HARDEN_ERRORS=$((HARDEN_ERRORS + 1))
+      fi
+    fi
   fi
 fi
 

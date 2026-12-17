@@ -117,6 +117,7 @@ systemctl list-timers apt-daily-upgrade.timer
   ```
   On btrfs, use `btrfs filesystem mkswapfile --size 2G /swapfile` instead of fallocate. That needs btrfs-progs 6.1+ (Debian 12+, Ubuntu 24.04+). On Ubuntu 22.04: `truncate -s 0 /swapfile && chattr +C /swapfile && fallocate -l 2G /swapfile`, then `chmod`/`mkswap`/`swapon` as above.
 - `vm.swappiness=10` goes in the sysctl file (see kernel.md).
+- `mf harden swap` ensures at least `HARDEN_SWAP_SIZE` total swap (default 2G). Set `hardening.swap_size` in `mainframe.yml` or pass `--swap-size 4G`; when more swap is needed it adds `/swapfile2` instead of resizing live swap.
 - An alternative for very small boxes: zram (`systemd-zram-generator` on Debian 12+ / Ubuntu 24.04, or `zram-tools`), which compresses memory instead of writing to disk. Don't use zram and a swapfile at the same priority.
 
 ## journald
